@@ -1,0 +1,42 @@
+{
+  "_": "Python과 자바스크립트 구현이 함께 통과하는 케이스. {AWS} 같은 표시는 테스트가 가짜 값으로 바꾼다.",
+  "mask": [
+    ["key={AWS}", "key=<AWS_KEY_1>"],
+    ["aws_secret_access_key = {SECRET}", "aws_secret_access_key = <AWS_SECRET_1>"],
+    ["\"SecretAccessKey\": \"{SECRET}\"", "\"SecretAccessKey\": \"<AWS_SECRET_1>\""],
+    ["token {GITHUB}", "token <GITHUB_TOKEN_1>"],
+    ["{GITHUB_PAT}", "<GITHUB_TOKEN_1>"],
+    ["Bearer {JWT}", "Bearer <JWT_1>"],
+    ["a\n{PEM}\nb", "a\n<PRIVATE_KEY_1>\nb"],
+    ["{PEM_ESCAPED}", "<PRIVATE_KEY_1>"],
+    ["{PEM_CUT}", "<PRIVATE_KEY_1>"],
+    ["postgres://app:p@ss@db.example.com/x", "postgres://app:<URL_PASSWORD_1>@db.example.com/x"],
+    ["redis://:pw@localhost:6379", "redis://:<URL_PASSWORD_1>@localhost:6379"],
+    ["메일은kim@example.com입니다", "메일은<EMAIL_1>입니다"],
+    ["900101-1234567", "<RRN_1>"],
+    ["주민번호9001011234567끝", "주민번호<RRN_1>끝"],
+    ["050101-3234567", "<RRN_1>"],
+    ["4111 1111 1111 1111", "<CARD_1>"],
+    ["4111111111111111", "<CARD_1>"],
+    ["3782-822463-10005", "<CARD_1>"],
+    ["번호는010-1234-5678이고", "번호는<PHONE_1>이고"],
+    ["+82 10-1234-5678", "<PHONE_1>"],
+    ["a@x.com b@x.com A@x.com", "<EMAIL_1> <EMAIL_2> <EMAIL_1>"],
+    ["010-1234-5678 01012345678 +82-10-1234-5678", "<PHONE_1> <PHONE_1> <PHONE_1>"],
+    ["<EMAIL_1> a@x.com", "<EMAIL_1> <EMAIL_2>"],
+    ["db://u:pw@h.com {AWS} 900101-1234567 a@x.com", "db://u:<URL_PASSWORD_1>@h.com <AWS_KEY_1> <RRN_1> <EMAIL_1>"]
+  ],
+  "keep": [
+    "git@github.com:owner/repo.git",
+    "http://localhost:8080/a@b",
+    "901301-1234567",
+    "990101-3234567",
+    "4111 1111 1111 1112",
+    "ts=1735530000000",
+    "ts=1735530000000000",
+    "0.01012345678",
+    "a3f01012345678bc",
+    "2026-12-30 01:02:03",
+    "<EMAIL_1> <PHONE_2> <AWS_KEY_3>"
+  ]
+}

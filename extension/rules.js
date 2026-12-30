@@ -1,0 +1,186 @@
+// garigae 탐지 규칙의 자바스크립트판.
+// src/garigae/rules.py, core.py와 같은 결과를 내야 한다. 두 구현은 tests/cases.json을 함께 통과한다.
+(function (root) {
+  "use strict";
+
+  const digits = (value) => value.replace(/[^0-9]/g, "");
+  // +82 10-... 과 010-... 을 같은 번호로 본다.
+  const phoneKey = (value) => digits(value).replace(/^820?/, "0");
+
+  // 생년월일만 검사한다. 2020년 10월 이후 발급된 번호에는 검증 숫자가 없다.
+  function validRrn(value) {
+    const d = digits(value);
+    const year = ("1256".includes(d[6]) ? 1900 : 2000) + Number(d.slice(0, 2));
+    const month = Number(d.slice(2, 4));
+    const day = Number(d.slice(4, 6));
+    const born = new Date(year, month - 1, day);
+    return (
+      born.getFullYear() === year &&
+      born.getMonth() === month - 1 &&
+      born.getDate() === day &&
+      born <= new Date()
+    );
+  }
+
+  function validCard(value) {
+    let total = 0;
+    [...digits(value)].reverse().forEach((ch, i) => {
+      const n = Number(ch) * (1 + (i % 2));
+      total += n > 9 ? n - 9 : n;
+    });
+    return total % 10 === 0;
+  }
+
+  // 겹치는 구간은 앞에 있는 규칙이 이긴다. value 그룹이 있으면 그 부분만 가린다.
+  // 한글은 \w, \b에서 단어 문자가 아니므로 경계는 ASCII 문자 집합으로 직접 적는다.
+  const RULES = [
+    {
+      label: "PRIVATE_KEY",
+      // END가 없으면(잘린 로그) 안전하게 끝까지 가린다.
+      pattern:
+        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+    },
+    {
+      label: "JWT",
+      pattern: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+    },
+    {
+      label: "GITHUB_TOKEN",
+      pattern: /gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{50,}/g,
+    },
+    {
+      label: "AWS_KEY",
+      pattern: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g,
+    },
+    {
+      label: "AWS_SECRET",
+      pattern:
+        /secret_?access_?key["']?\s*[:=]\s*["']?(?<value>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/dgi,
+    },
+    {
+      label: "URL_PASSWORD",
+      pattern: /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@]{0,256}:(?<value>[^\s/]{1,512})@/dgi,
+    },
+    {
+      label: "EMAIL",
+      pattern: /[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}/g,
+      // git@github.com:owner/repo 는 이메일이 아니라 SSH 주소다.
+      valid: (value) => !value.startsWith("git@"),
+      key: (value) => value.toLowerCase(),
+    },
+    {
+      label: "RRN",
+      pattern: /(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])/g,
+      valid: validRrn,
+      key: digits,
+    },
+    {
+      label: "CARD",
+      pattern:
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])/g,
+      valid: validCard,
+      key: digits,
+    },
+    {
+      label: "PHONE",
+      pattern:
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:\+?82[- .]?(?:\(0\)|0)?|0)1[016789][- .]?[0-9]{3,4}[- .]?[0-9]{4}(?![0-9A-Za-z])/g,
+      key: phoneKey,
+    },
+  ];
+
+  const LABELS = RULES.map((rule) => rule.label);
+  const PRIORITY = Object.fromEntries(LABELS.map((label, i) => [label, i]));
+  const PLACEHOLDER = `<(?:${LABELS.join("|")})_[0-9]+>`;
+  const IS_PLACEHOLDER = new RegExp(`^${PLACEHOLDER}$`);
+
+  // 민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다.
+  function find(text, skip = []) {
+    const found = [];
+    for (const rule of RULES) {
+      if (skip.includes(rule.label)) continue;
+      for (const match of text.matchAll(rule.pattern)) {
+        const grouped = match.groups && match.groups.value !== undefined;
+        const value = grouped ? match.groups.value : match[0];
+        if (IS_PLACEHOLDER.test(value) || (rule.valid && !rule.valid(value))) continue;
+        const start = grouped ? match.indices.groups.value[0] : match.index;
+        found.push({
+          label: rule.label,
+          start,
+          end: start + value.length,
+          value,
+          key: rule.key ? rule.key(value) : value,
+        });
+      }
+    }
+    found.sort((a, b) => a.start - b.start || PRIORITY[a.label] - PRIORITY[b.label]);
+    const result = [];
+    for (const f of found) {
+      const last = result[result.length - 1];
+      if (!last || f.start >= last.end) result.push(f);
+      else if (PRIORITY[f.label] < PRIORITY[last.label]) result[result.length - 1] = f;
+    }
+    return result;
+  }
+
+  // 같은 값에 같은 번호를 붙인다. 원본 값은 이 객체의 메모리에만 있다.
+  class Masker {
+    constructor(skip = []) {
+      this.skip = skip;
+      this.names = new Map();
+      this.reserved = new Set();
+    }
+
+    // 입력에 이미 있는 <EMAIL_1> 같은 표시와 번호가 겹치지 않게 한다.
+    reserve(text) {
+      for (const name of text.match(new RegExp(PLACEHOLDER, "g")) || []) this.reserved.add(name);
+    }
+
+    nameOf(finding) {
+      const key = `${finding.label}\u0000${finding.key}`;
+      if (!this.names.has(key)) {
+        let n = 1;
+        while (this.reserved.has(`<${finding.label}_${n}>`)) n += 1;
+        this.names.set(key, `<${finding.label}_${n}>`);
+        this.reserved.add(this.names.get(key));
+      }
+      return this.names.get(key);
+    }
+
+    mask(text) {
+      this.reserve(text);
+      let out = "";
+      let pos = 0;
+      for (const f of find(text, this.skip)) {
+        out += text.slice(pos, f.start) + this.nameOf(f);
+        pos = f.end;
+      }
+      return out + text.slice(pos);
+    }
+  }
+
+  // 관리자에게 보고할 때 쓰는, 일부만 보이는 값. 원본 전체는 어디에도 보내지 않는다.
+  function hint(label, value) {
+    const d = digits(value);
+    switch (label) {
+      case "PRIVATE_KEY":
+        return "(개인키)";
+      case "URL_PASSWORD":
+        return `(비밀번호 ${value.length}자)`;
+      case "EMAIL":
+        return `${value[0]}***${value.slice(value.indexOf("@"))}`;
+      case "RRN":
+        return `${d.slice(0, 6)}-${d[6]}******`;
+      case "CARD":
+        return `${d.slice(0, 4)}-****-****-${d.slice(-4)}`;
+      case "PHONE":
+        return `${phoneKey(value).slice(0, 3)}-****-${d.slice(-4)}`;
+      default:
+        return `${value.slice(0, 4)}…${value.slice(-4)}`;
+    }
+  }
+
+  const api = { LABELS, find, Masker, hint };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.garigae = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

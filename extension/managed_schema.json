@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "expose": {
+      "title": "가리지 않고 노출할 종류",
+      "description": "PRIVATE_KEY, JWT, GITHUB_TOKEN, AWS_KEY, AWS_SECRET, URL_PASSWORD, EMAIL, RRN, CARD, PHONE 중에서 고릅니다. 비우면 모두 가립니다.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "account": {
+      "title": "계정",
+      "description": "보고에 함께 보낼 사용자 이름입니다.",
+      "type": "string"
+    },
+    "reportUrl": {
+      "title": "보고 주소",
+      "description": "가린 내역(계정, 종류, 일부만 보이는 값)을 POST로 받을 주소입니다. 비우면 보내지 않습니다.",
+      "type": "string"
+    }
+  }
+}

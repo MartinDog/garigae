@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>garigae 설정</title>
+    <style>
+      body { font: 15px/1.6 system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #1f2937; }
+      h1 { font-size: 20px; }
+      h2 { font-size: 16px; margin-top: 28px; }
+      label { display: block; margin: 6px 0; }
+      input[type="text"], input[type="url"] { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+      .note { color: #6b7280; font-size: 13px; }
+      .locked { color: #b42318; font-size: 13px; }
+      button { margin-top: 20px; padding: 8px 20px; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>garigae 설정</h1>
+    <form id="form">
+      <h2>가릴 종류 <span class="locked" data-locked="expose" hidden>(관리자가 정함)</span></h2>
+      <p class="note">체크한 종류를 가립니다. 체크를 풀면 그대로 보냅니다.</p>
+      <div id="kinds"></div>
+
+      <h2>보고 <span class="locked" data-locked="reportUrl" hidden>(관리자가 정함)</span></h2>
+      <label>계정 <span class="locked" data-locked="account" hidden>(관리자가 정함)</span>
+        <input type="text" id="account" autocomplete="off" />
+      </label>
+      <label>보고 주소
+        <input type="url" id="reportUrl" placeholder="비우면 보내지 않습니다" />
+      </label>
+      <p class="note">가릴 때마다 계정, 사이트, 종류, 일부만 보이는 값(예: k***@example.com)을 이 주소로 보냅니다. 입력한 글 전체와 값 전체는 보내지 않습니다.</p>
+
+      <button type="submit">저장</button> <span id="saved" role="status"></span>
+    </form>
+    <script src="rules.js"></script>
+    <script src="settings.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

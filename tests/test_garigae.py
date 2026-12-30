@@ -18,13 +18,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from garigae import Masker, cli, clipboard, config, find, hook  # noqa: E402
 
-AWS = "AKIA" + "ABCDEFGH" * 2
-SECRET = "abcdEFGH12" * 4
-GITHUB = "ghp_" + "a1B2" * 9
-JWT = "eyJ" + "hbGciOiJ9" + ".eyJ" + "zdWIiOiIx" + "." + "c2lnbmF0dXJl"
 PEM = "-----BEGIN RSA PRIVATE" + " KEY-----\nMIIabc\n-----END RSA PRIVATE" + " KEY-----"
-CARD = "4111 1111 1111 1111"
-RRN = "900101-1234567"
+TOKENS = {
+    "AWS": "AKIA" + "ABCDEFGH" * 2,
+    "SECRET": "abcdEFGH12" * 4,
+    "GITHUB": "ghp_" + "a1B2" * 9,
+    "GITHUB_PAT": "github_pat_" + "a1" * 41,
+    "JWT": "eyJ" + "hbGciOiJ9" + ".eyJ" + "zdWIiOiIx" + "." + "c2lnbmF0dXJl",
+    "PEM": PEM,
+    "PEM_ESCAPED": PEM.replace("\n", "\\n"),
+    "PEM_CUT": PEM[:40],
+}
+AWS = TOKENS["AWS"]
+
+
+def fill(text):
+    for name, value in TOKENS.items():
+        text = text.replace("{%s}" % name, value)
+    return text
 
 
 def mask(text, **kw):
@@ -32,66 +43,29 @@ def mask(text, **kw):
 
 
 class Detect(unittest.TestCase):
+    """자바스크립트 구현(extension/rules.js)과 같은 케이스를 쓴다."""
+
+    cases = json.loads((Path(__file__).parent / "cases.json").read_text("utf-8"))
+
     def test_masks(self):
-        for text, expected in [
-            (f"key={AWS}", "key=<AWS_KEY_1>"),
-            (f"aws_secret_access_key = {SECRET}", "aws_secret_access_key = <AWS_SECRET_1>"),
-            (f'"SecretAccessKey": "{SECRET}"', '"SecretAccessKey": "<AWS_SECRET_1>"'),
-            (f"token {GITHUB}", "token <GITHUB_TOKEN_1>"),
-            ("github_pat_" + "a1" * 41, "<GITHUB_TOKEN_1>"),
-            (f"Bearer {JWT}", "Bearer <JWT_1>"),
-            (f"a\n{PEM}\nb", "a\n<PRIVATE_KEY_1>\nb"),
-            (PEM.replace("\n", "\\n"), "<PRIVATE_KEY_1>"),
-            (PEM[:40], "<PRIVATE_KEY_1>"),
-            ("postgres://app:p@ss@db.example.com/x", "postgres://app:<URL_PASSWORD_1>@db.example.com/x"),
-            ("redis://:pw@localhost:6379", "redis://:<URL_PASSWORD_1>@localhost:6379"),
-            ("메일은kim@example.com입니다", "메일은<EMAIL_1>입니다"),
-            (RRN, "<RRN_1>"),
-            ("주민번호9001011234567끝", "주민번호<RRN_1>끝"),
-            ("050101-3234567", "<RRN_1>"),
-            (CARD, "<CARD_1>"),
-            ("4111111111111111", "<CARD_1>"),
-            ("3782-822463-10005", "<CARD_1>"),
-            ("번호는010-1234-5678이고", "번호는<PHONE_1>이고"),
-            ("+82 10-1234-5678", "<PHONE_1>"),
-        ]:
+        for text, expected in self.cases["mask"]:
             with self.subTest(text):
-                self.assertEqual(mask(text), expected)
+                self.assertEqual(mask(fill(text)), expected)
 
     def test_leaves_alone(self):
-        for text in [
-            "git@github.com:owner/repo.git",
-            "http://localhost:8080/a@b",
-            "901301-1234567",  # 13월
-            "990101-3234567",  # 2099년생
-            "4111 1111 1111 1112",  # Luhn 불일치
-            "ts=1735530000000",
-            "ts=1735530000000000",
-            "0.01012345678",
-            "a3f01012345678bc",
-            "2026-12-30 01:02:03",
-        ]:
+        for text in self.cases["keep"]:
             with self.subTest(text):
-                self.assertEqual(mask(text), text)
+                self.assertEqual(mask(fill(text)), fill(text))
+
+    def test_idempotent(self):
+        for text, _ in self.cases["mask"]:
+            once = mask(fill(text))
+            with self.subTest(text):
+                self.assertEqual(mask(once), once)
+                self.assertEqual(find(once), [])
 
 
 class Mask(unittest.TestCase):
-    def test_same_value_same_number(self):
-        self.assertEqual(
-            mask("a@x.com b@x.com A@x.com"), "<EMAIL_1> <EMAIL_2> <EMAIL_1>"
-        )
-        self.assertEqual(
-            mask("010-1234-5678 01012345678 +82-10-1234-5678"), " ".join(["<PHONE_1>"] * 3)
-        )
-
-    def test_idempotent(self):
-        once = mask(f"db://u:pw@h.com {AWS} {RRN} a@x.com")
-        self.assertEqual(mask(once), once)
-        self.assertEqual(find(once), [])
-
-    def test_does_not_reuse_existing_placeholder(self):
-        self.assertEqual(mask("<EMAIL_1> a@x.com"), "<EMAIL_1> <EMAIL_2>")
-
     def test_skip(self):
         self.assertEqual(mask("a@x.com " + AWS, skip=["EMAIL"]), "a@x.com <AWS_KEY_1>")
 

@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "garigae (가리개)",
+  "version": "0.1.0",
+  "description": "AI 챗봇에 보내기 전에 API 키와 개인정보(주민등록번호, 전화번호, 이메일, 카드번호)를 가립니다.",
+  "minimum_chrome_version": "111",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "storage": { "managed_schema": "managed_schema.json" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://copilot.microsoft.com/*"
+      ],
+      "js": ["rules.js", "settings.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

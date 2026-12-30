@@ -1,6 +1,6 @@
 # garigae (가리개)
 
-**로그나 코드를 AI에게 보내기 전에 API 키와 개인정보를 가려 주는 도구입니다.** 터미널 명령(CLI)으로도, Claude Code 플러그인으로도 쓸 수 있습니다.
+**로그나 코드를 AI에게 보내기 전에 API 키와 개인정보를 가려 주는 도구입니다.** 터미널 명령(CLI), Claude Code 플러그인, 브라우저 확장으로 쓸 수 있습니다.
 
 > **garigae** masks secrets and Korean personal data (API keys, tokens, resident registration numbers, phone numbers, emails, card numbers) *before* you paste logs into ChatGPT, Claude, Slack or a GitHub issue. Zero-dependency Python CLI and Claude Code plugin. See [English](#english).
 
@@ -40,7 +40,11 @@ $ pip install git+https://github.com/MartinDog/garigae
 /plugin install garigae --marketplace MartinDog/garigae
 ```
 
-두 가지는 따로 설치하며, 설정 파일은 함께 씁니다.
+**브라우저 확장** (ChatGPT, Claude, Gemini, Copilot 웹)
+
+[extension/README.md](extension/README.md)를 보세요. 아직 웹 스토어에 올리지 않아 개발자 모드로 불러와야 합니다.
+
+CLI와 플러그인은 따로 설치하며, 설정 파일은 함께 씁니다. 브라우저 확장은 설정을 따로 가집니다.
 
 ## CLI 사용법
 
@@ -81,6 +85,10 @@ Claude Code의 입력 훅은 프롬프트를 고쳐 쓸 수 없어서, 자동으
 - 막힌 프롬프트는 Claude에게 전달되지 않지만, 내 컴퓨터의 Claude Code 입력 기록 파일에는 남을 수 있습니다.
 - 백그라운드 에이전트의 보고나 예약 작업의 프롬프트에도 같은 검사가 적용됩니다.
 - Linux의 Claude Code 2.1.358에서 확인했습니다. macOS와 Windows는 아직 확인하지 못했습니다.
+
+## 브라우저 확장
+
+ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글은 가려서 붙여넣고, 직접 입력한 민감정보는 보내는 순간에 전송을 막고 그 자리에서 가립니다. 서버가 필요 없고, 회사는 브라우저 정책으로 설치와 설정을 강제할 수 있습니다. 설치, 관리자 설정, 한계는 [extension/README.md](extension/README.md)에 있습니다.
 
 ## 설정
 
@@ -165,6 +173,8 @@ $ garigae --clip               # mask the clipboard in place
 $ garigae --check src/*.py     # report locations only, exit 1 if anything is found
 ```
 
+A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [extension/](extension/README.md): it masks pasted text and blocks a send that still contains secrets. It is not yet on the Chrome Web Store.
+
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
 It is rule-based and does not find names, addresses, bank account numbers or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
@@ -173,6 +183,7 @@ It is rule-based and does not find names, addresses, bank account numbers or gen
 
 ```console
 $ python -m unittest discover tests
+$ node --test extension/test/rules.test.js
 $ claude plugin validate .
 ```
 
