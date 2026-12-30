@@ -1,0 +1,6 @@
+- id: garigae
+  name: garigae
+  description: 커밋할 파일에 키나 개인정보가 있는지 검사합니다
+  entry: garigae --check
+  language: python
+  types: [text]

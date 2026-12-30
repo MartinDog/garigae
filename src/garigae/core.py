@@ -1,0 +1,82 @@
+import re
+from dataclasses import dataclass
+from typing import Collection, Dict, List, Set, Tuple
+
+from .rules import LABELS, RULES
+
+_PLACEHOLDER = re.compile(r"<(?:%s)_[0-9]+>" % "|".join(LABELS))
+
+
+@dataclass(frozen=True)
+class Finding:
+    label: str
+    start: int
+    end: int
+    key: str
+
+
+def find(text: str, skip: Collection[str] = ()) -> List[Finding]:
+    """민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다."""
+    found: List[Finding] = []
+    for rule in RULES:
+        if rule.label in skip:
+            continue
+        group = "value" if "value" in rule.pattern.groupindex else 0
+        for match in rule.pattern.finditer(text):
+            value = match.group(group)
+            if _PLACEHOLDER.fullmatch(value) or not rule.valid(value):
+                continue
+            start, end = match.span(group)
+            found.append(Finding(rule.label, start, end, rule.key(value)))
+
+    priority = {label: i for i, label in enumerate(LABELS)}
+    found.sort(key=lambda f: (f.start, priority[f.label]))
+    result: List[Finding] = []
+    for f in found:
+        if not result or f.start >= result[-1].end:
+            result.append(f)
+        elif priority[f.label] < priority[result[-1].label]:
+            result[-1] = f
+    return result
+
+
+class Masker:
+    """같은 값에 같은 번호를 붙인다. 원본 값은 이 객체의 메모리에만 있다."""
+
+    def __init__(self, skip: Collection[str] = ()):
+        self.skip = skip
+        self.counts: Dict[str, int] = {}
+        self._names: Dict[Tuple[str, str], str] = {}
+        self._reserved: Set[str] = set()
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    def summary(self) -> str:
+        return ", ".join(f"{label} {n}" for label, n in self.counts.items())
+
+    def reserve(self, text: str) -> None:
+        """입력에 이미 있는 <EMAIL_1> 같은 표시와 번호가 겹치지 않게 한다."""
+        self._reserved.update(_PLACEHOLDER.findall(text))
+
+    def mask(self, text: str) -> str:
+        self.reserve(text)
+        parts = []
+        pos = 0
+        for f in find(text, self.skip):
+            parts += [text[pos : f.start], self._name(f)]
+            pos = f.end
+            self.counts[f.label] = self.counts.get(f.label, 0) + 1
+        parts.append(text[pos:])
+        return "".join(parts)
+
+    def _name(self, f: Finding) -> str:
+        key = (f.label, f.key)
+        if key not in self._names:
+            n = 1
+            while f"<{f.label}_{n}>" in self._reserved:
+                n += 1
+            self._names[key] = f"<{f.label}_{n}>"
+            self._reserved.add(self._names[key])
+        return self._names[key]

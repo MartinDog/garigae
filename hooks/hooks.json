@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.py", "hook"],
+            "onFailure": "block",
+            "statusMessage": "garigae: 민감정보 확인 중"
+          }
+        ]
+      }
+    ]
+  }
+}

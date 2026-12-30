@@ -1,0 +1,14 @@
+{
+  "name": "garigae",
+  "description": "붙여넣기 전에 키와 개인정보를 가려주는 garigae",
+  "owner": {
+    "name": "MartinDog"
+  },
+  "plugins": [
+    {
+      "name": "garigae",
+      "source": "./",
+      "description": "프롬프트의 API 키와 개인정보를 Claude에게 보내기 전에 막고 가려 줍니다."
+    }
+  ]
+}
