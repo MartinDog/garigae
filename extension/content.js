@@ -460,8 +460,9 @@
     masker,
     actionOf,
     summary,
-    // result: kept(첨부), blocked(막음)
-    report: (count, result) => send([{ category: "FILE", value: `파일 ${count}개`, result }]),
+    // 처리 결과마다 파일의 수만 보고한다. masked(가려서 첨부), kept(원본 첨부), unread(검사하지 못한 파일 첨부), blocked(막음)
+    report: (counts) =>
+      send(Object.entries(counts).filter(([, n]) => n).map(([result, n]) => ({ category: "FILE", value: `파일 ${n}개`, result }))),
   };
   globalThis.garigaeRestore.start(masker, () => busy);
 })();

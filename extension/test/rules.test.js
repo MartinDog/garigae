@@ -118,6 +118,7 @@ test("보고용 값은 일부만 보인다", () => {
   assert.strictEqual(hint("ACCOUNT", "110-123-456789"), "****6789");
   assert.strictEqual(hint("WORD", "프로젝트 가온"), "프******");
   assert.strictEqual(hint("AWS_KEY", TOKENS.AWS), "AKIA…EFGH");
+  assert.strictEqual(hint("API_KEY", "abcd1234"), "(키 8자)");
   assert.strictEqual(hint("PASSWORD", "hunter2secret"), "(비밀번호 13자)");
   assert.strictEqual(hint("PASSPORT", "m12345678"), "M****5678");
   assert.strictEqual(hint("DRIVER", "11-23-123456-78"), "11-23-******-**");

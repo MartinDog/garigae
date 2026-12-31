@@ -79,7 +79,7 @@ ChatGPT 같은 웹 챗봇에 보내기 전에 API 키와 개인정보를 가리�
 | 정책 | 하는 일 |
 |---|---|
 | `ExtensionInstallForcelist` | 확장을 강제로 설치하고, 끄거나 지우지 못하게 함 |
-| `3rdparty.extensions.확장ID` | 확장의 설정(`actions`, `files`, `words`, `account`, `reportUrl`)을 잠금. 관리 서버의 정책보다 우선함 |
+| `3rdparty.extensions.확장ID` | 확장의 설정(`actions`, `files`, `words`, `account`, `reportUrl`)을 잠금. 관리 서버의 정책보다 우선함. `reportUrl`에는 현황판의 **확장 프로그램** 화면에 있는 공용 보고 주소를 적음 |
 | `IncognitoModeAvailability` = `1` | 시크릿 모드 사용을 막음. 확장은 시크릿 모드에서 동작하지 않으므로 함께 설정해야 함. 엣지에서는 `InPrivateModeAvailability` = `1` |
 
 Linux 예시 (`/etc/opt/chrome/policies/managed/garigae.json`):

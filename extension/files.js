@@ -1,5 +1,6 @@
 // 사이트가 첨부 파일을 받기 전에 붙들어 두고, 읽을 수 있는 파일은 내용을 검사해 정책대로 묻거나 막는다.
-// 보고 주소가 있으면 첨부하거나 막은 사실과 파일 수만 보고한다. 이름과 내용, 찾은 것은 보내지 않는다.
+// 보고 주소가 있으면 가려서 첨부했는지, 원본을 첨부했는지, 검사하지 못한 파일을 첨부했는지, 막았는지와 파일 수만 보고한다.
+// 이름과 내용, 찾은 것은 보내지 않는다.
 (() => {
   "use strict";
   const ui = globalThis.garigaeUi;
@@ -19,7 +20,7 @@
     const id = files.map((file) => `${file.name}/${file.size}`).join("\n");
     if (Date.now() - (reported.get(id) || -Infinity) < 600000) return;
     reported.set(id, Date.now());
-    report(files.length, "blocked");
+    report({ blocked: files.length });
   }
 
   const short = (list) => list.slice(0, 5).join(", ") + (list.length > 5 ? ` 외 ${list.length - 5}개` : "");
@@ -67,7 +68,7 @@
         ...(unread.length ? [`${short(unread)}: 내용을 검사하지 못했습니다. 개인정보나 회사 기밀이 없는지 직접 확인하세요.`] : []),
         ...(checked.some((c) => c.content && c.content.pictures) ? ["문서 안에 든 그림은 검사하지 못했습니다."] : []),
         ...(converted ? ["가려서 첨부하면 텍스트만 남습니다. 엑셀은 CSV, 문서는 TXT 파일이 됩니다."] : []),
-        ...(reporting() ? ["첨부하면 그 사실과 파일 수를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : []),
+        ...(reporting() ? ["첨부하면 파일 수와 가렸는지를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : []),
       ],
       dirty.length
         ? [
@@ -80,7 +81,7 @@
     );
     if (!choice) return null;
     if (choice === "attach") {
-      report(files.length, "kept");
+      report({ kept: files.length - unread.length, unread: unread.length });
       return files;
     }
     const masked = checked.map((c) => {
@@ -95,7 +96,9 @@
       ui.toast("garigae: 파일의 민감정보를 모두 가리지 못해 첨부하지 않았습니다.\n직접 지운 뒤에 첨부하세요.", true);
       return null;
     }
-    report(files.length, "kept");
+    // 내용을 검사하지 못한 파일은 이름만 가렸어도 검사하지 못한 것으로 센다.
+    const changed = checked.filter((c, i) => c.content && masked[i].file !== c.file).length;
+    report({ masked: changed, kept: files.length - changed - unread.length, unread: unread.length });
     ui.toast(`garigae: 파일에서 민감정보 ${all.length}개를 가려서 첨부했습니다.`);
     return masked.map((c) => c.file);
   }

@@ -62,7 +62,30 @@ ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", 
 RESULT_NAMES = {"masked": "가림", "kept": "가리지 않음", "blocked": "막음"}
 # 파일을 첨부하거나 막은 보고의 종류. 찾은 민감정보가 아니므로 건수에 섞지 않고 따로 센다.
 FILE = "FILE"
-FILE_RESULTS = {"kept": "첨부", "blocked": "막음"}
+# kept는 원본 그대로 첨부한 것. 예전 버전의 확장은 가려서 첨부한 것도 kept로 보냈다.
+FILE_RESULTS = {"masked": "가려서 첨부", "kept": "원본 첨부", "unread": "검사 못 한 파일 첨부", "blocked": "첨부 차단"}
+# 확장이 만드는 "일부를 가린 값"의 모양. 확장의 rules.js에 있는 hint와 같다.
+# 이 모양이 아닌 값은 원문일 수 있으므로 저장하지 않는다.
+_SHORT = r"[\x21-\x7e]{4}…[\x21-\x7e]{4}|\(키 [0-9]{1,3}자\)"
+_SECRET = r"\(비밀번호 [0-9]{1,3}자\)"
+VALUES = {label: re.compile(pattern) for label, pattern in {
+    "PRIVATE_KEY": r"\(개인키\)", "JWT": _SHORT, "GITHUB_TOKEN": _SHORT, "AWS_KEY": _SHORT, "AWS_SECRET": _SHORT,
+    "API_KEY": _SHORT, "URL_PASSWORD": _SECRET, "PASSWORD": _SECRET,
+    "EMAIL": r"[^\s@*]\*\*\*@[^\s@*]{1,80}", "RRN": r"[0-9]{6}-[0-9]\*{6}", "PASSPORT": r"[A-Z]\*{4}[0-9]{4}",
+    "CARD": r"[0-9]{4}-\*{4}-\*{4}-[0-9]{4}", "BRN": r"[0-9]{3}-\*\*-\*{5}", "ACCOUNT": r"\*{4}[0-9]{4}",
+    "DRIVER": r"[0-9]{2}-[0-9]{2}-\*{6}-\*\*", "PHONE": r"[0-9]{2,3}-\*{4}-[0-9]{4}", "NAME": r"[^\s*]\*\*",
+    "ADDRESS": r"[^*]{2} \*\*\*", "WORD": r"[^\s*]\*{1,8}", "FILE": r"파일 [0-9]{1,4}개",
+}.items()}
+# 확장이 보고마다 붙이는 번호. 같은 보고가 다시 와도 한 번만 저장한다.
+EVENT_ID = re.compile(r"[0-9A-Za-z_-]{16,64}\Z")
+RECEIVED_DAYS = 45
+VERSION = re.compile(r"[0-9]{1,5}(\.[0-9]{1,5}){0,3}\Z")
+POLICY_VERSION = re.compile(r"[0-9a-f]{12}\Z")
+# 공용 보고 주소로 접속한 계정. 기기별 키가 없어 계정마다 한 줄로 적는다.
+SHARED = "shared:"
+MAX_DEVICES = 5000
+# 내려받고 한 번도 쓰지 않은 기기 키는 이만큼 지나면 지운다.
+UNUSED_DAYS = 30
 # 관리 화면에 로그인하는 사람의 역할. viewer는 현황과 보고서만 본다.
 ROLES = {"admin": "관리자", "viewer": "열람자"}
 USER_NAME = re.compile(r"[0-9A-Za-z가-힣._-]{1,30}\Z")
@@ -74,6 +97,8 @@ EVENTS = {
     "user_delete": "사용자 삭제", "setup": "설정 마법사", "audit_export": "접속 기록 내려받기",
     "settings": "보관 설정 변경", "backup": "백업", "backup_fail": "백업 실패", "restore": "백업으로 되돌림",
     "start": "서버 시작", "stop": "서버 종료",
+    "device_add": "확장 설치 키 발급", "device_revoke": "확장 연결 끊기",
+    "join_key": "설치 주소 새로 만듦", "report_key": "공용 보고 주소 새로 만듦",
 }
 # 접속 기록은 1년 이상, 권한을 바꾼 기록은 3년 이상 남겨야 한다. (개인정보의 안전성 확보조치 기준 제5조, 제8조)
 AUDIT_DAYS = 1095
@@ -104,8 +129,31 @@ def _clean(value: object, limit: int) -> str:
     return "".join(ch for ch in value if ch.isprintable()).strip()[:limit]
 
 
-def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
-    """확장이 보낸 본문을 (계정, 사이트, [(종류, 값)])으로 바꾼다. 형식이 다르면 ValueError."""
+def clean_value(category: str, value: object) -> str:
+    """확장이 보낸 값이 그 종류의 가린 모양일 때만 돌려준다. 아니면 빈 값. 종류와 처리 결과는 그래도 남는다."""
+    pattern = VALUES.get(category)
+    return value if isinstance(value, str) and pattern and pattern.fullmatch(value) else ""
+
+
+def device_id(key: str) -> str:
+    """기기 키는 저장하지 않는다. 이 해시로 알아본다."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
+def policy_version(policy: dict) -> str:
+    """정책의 내용으로 만든 번호. 확장이 이 번호를 되돌려 보내면 그 정책을 쓰고 있다는 뜻이다."""
+    text = json.dumps(policy, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def newer(a: str, b: str) -> bool:
+    """버전 a가 b보다 높은지."""
+    number = lambda v: [int(n) for n in v.split(".")]  # noqa: E731
+    return number(a) > number(b)
+
+
+def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str, str]], Optional[str]]:
+    """확장이 보낸 본문을 (계정, 사이트, [(종류, 값, 처리 결과)], 보고 번호)로 바꾼다. 형식이 다르면 ValueError."""
     data = json.loads(body.decode("utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise ValueError("findings가 없습니다")
@@ -119,12 +167,15 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
         if not isinstance(category, str) or not CATEGORY.match(category):
             raise ValueError("category가 올바르지 않습니다")
         result = item.get("result", "masked")  # 예전 버전의 확장은 보내지 않는다. 그때는 모두 가렸다.
-        if not isinstance(result, str) or result not in RESULT_NAMES:
+        if not isinstance(result, str) or result not in FILE_RESULTS:
             raise ValueError("처리 결과가 올바르지 않습니다")
-        if category == FILE and result not in FILE_RESULTS:
-            raise ValueError("첨부 파일의 처리 결과가 올바르지 않습니다")
-        findings.append((category, _clean(item.get("value", ""), 100), result))
-    return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings
+        if category != FILE and result not in RESULT_NAMES:
+            raise ValueError("처리 결과가 올바르지 않습니다")
+        findings.append((category, clean_value(category, item.get("value", "")), result))
+    event = data.get("id")  # 예전 버전의 확장은 보내지 않는다.
+    if event is not None and not (isinstance(event, str) and EVENT_ID.match(event)):
+        raise ValueError("보고 번호가 올바르지 않습니다")
+    return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings, event
 
 
 def clean_policy(data: dict) -> dict:
@@ -156,8 +207,20 @@ def extension_dir() -> Path:
     return bundled if (bundled / "manifest.json").exists() else PAGES.parents[1] / "extension"
 
 
-def extension_zip(report_url: str, account: str) -> bytes:
-    """보고 주소와 계정을 deploy.json으로 넣은 확장. 압축을 풀어 크롬에 넣으면 따로 설정할 것이 없다."""
+def extension_version() -> str:
+    """이 서버가 나눠 주는 확장의 버전. 확장 파일이 없으면 빈 값."""
+    try:
+        version = json.loads((extension_dir() / "manifest.json").read_text("utf-8")).get("version")
+    except (OSError, ValueError):
+        return ""
+    return version if isinstance(version, str) and VERSION.match(version) else ""
+
+
+def extension_zip(report_url: str, account: str, policy: Optional[dict] = None) -> bytes:
+    """보고 주소와 계정을 deploy.json으로 넣은 확장. 압축을 풀어 크롬에 넣으면 따로 설정할 것이 없다.
+
+    지금의 회사 정책도 함께 넣는다. 서버에서 정책을 처음 받기 전에도 그 정책대로 가린다.
+    """
     root = extension_dir()
     if not (root / "manifest.json").exists():
         raise FileNotFoundError(root)
@@ -168,7 +231,8 @@ def extension_zip(report_url: str, account: str) -> bytes:
                 z.write(file, "garigae-extension/" + file.relative_to(root).as_posix())
         z.writestr(
             "garigae-extension/deploy.json",
-            json.dumps({"reportUrl": report_url, "account": account}, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(dict({"reportUrl": report_url, "account": account}, **({"policy": policy} if policy else {})),
+                       ensure_ascii=False, indent=2) + "\n",
         )
     return out.getvalue()
 
@@ -229,6 +293,15 @@ class Store:
                 self.db.execute(
                     "INSERT INTO month_account SELECT substr(day, 1, 7), COUNT(DISTINCT account), MIN(day) "
                     "FROM active GROUP BY 1")
+            # 직원 PC마다 내준 키와, 확장이 알려 준 버전. id는 키의 해시다.
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS device ("
+                "id TEXT PRIMARY KEY, account TEXT NOT NULL, made INTEGER NOT NULL, "
+                "seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '', "
+                "policy TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0)"
+            )
+            # 이미 받은 보고의 번호. 확장은 응답을 받지 못하면 같은 보고를 다시 보낸다.
+            self.db.execute("CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, ts INTEGER NOT NULL)")
             # 관리 화면의 접속 기록. 줄마다 앞 줄의 해시를 이어, 중간을 고치거나 지우면 드러나게 한다.
             self.db.execute(
                 "CREATE TABLE IF NOT EXISTS audit ("
@@ -253,6 +326,10 @@ class Store:
         """보관 기간이 지난 내역을 지운다."""
         now = time.time() if now is None else now
         self.purged = now
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM received WHERE ts < ?", (int(now) - RECEIVED_DAYS * 86400,))
+            self.db.execute("DELETE FROM device WHERE seen = 0 AND revoked = 0 AND made < ?",
+                            (int(now) - UNUSED_DAYS * 86400,))
         if self.audit_days > 0:
             with self.lock, self.db:
                 limit = now - self.audit_days * 86400
@@ -295,13 +372,79 @@ class Store:
                     "ON CONFLICT (month) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first)",
                     (month, day))
 
+    def enroll(self, account: str, now: Optional[float] = None) -> str:
+        """직원 PC 한 대가 쓸 키를 만든다. 키는 여기서 한 번 돌려줄 뿐 저장하지 않는다."""
+        now = time.time() if now is None else now
+        key = secrets.token_urlsafe(24)
+        with self.lock, self.db:
+            if self.db.execute("SELECT COUNT(*) FROM device").fetchone()[0] >= MAX_DEVICES:
+                raise ValueError("등록한 PC가 너무 많습니다. 쓰지 않는 PC의 연결을 끊으세요.")
+            self.db.execute("INSERT INTO device (id, account, made) VALUES (?, ?, ?)", (device_id(key), account, int(now)))
+        return key
+
+    def owner(self, key: str) -> Optional[str]:
+        """기기 키의 계정. 모르는 키이거나 연결을 끊은 키면 None."""
+        rows = self._query("SELECT account FROM device WHERE id = ? AND revoked = 0", [device_id(key)])
+        return rows[0][0] if rows else None
+
+    def contact(self, device: str, account: str, version: str = "", policy: str = "",
+                now: Optional[float] = None) -> None:
+        """확장이 접속한 시각과 알려 준 버전을 적는다. 알려 주지 않은 것은 그대로 둔다."""
+        now = int(time.time() if now is None else now)
+        with self.lock, self.db:
+            done = self.db.execute(
+                "UPDATE device SET seen = ?, version = CASE WHEN ? != '' THEN ? ELSE version END, "
+                "policy = CASE WHEN ? != '' THEN ? ELSE policy END, "
+                # 공용 주소를 바꾼 뒤에 새 주소로 다시 접속한 계정은 다시 보여 준다.
+                "revoked = CASE WHEN id LIKE ? THEN 0 ELSE revoked END WHERE id = ?",
+                (now, version, version, policy, policy, SHARED + "%", device)).rowcount
+            if not done and device.startswith(SHARED):
+                self.db.execute(
+                    "INSERT INTO device (id, account, made, seen, version, policy) SELECT ?, ?, ?, ?, ?, ? "
+                    "WHERE (SELECT COUNT(*) FROM device) < ?", (device, account, now, now, version, policy, MAX_DEVICES))
+
+    def revoke(self, short: str) -> Optional[str]:
+        """기기 키 하나를 못 쓰게 한다. 그 계정의 이름을 돌려준다. 없으면 None."""
+        with self.lock, self.db:
+            rows = self.db.execute(
+                "SELECT id, account FROM device WHERE substr(id, 1, 12) = ? AND revoked = 0 AND id NOT LIKE ?",
+                (short, SHARED + "%")).fetchall()
+            if len(rows) != 1:
+                return None
+            self.db.execute("UPDATE device SET revoked = 1 WHERE id = ?", (rows[0][0],))
+        return rows[0][1]
+
+    def forget_shared(self) -> None:
+        """공용 보고 주소를 바꿨다. 예전 주소로 접속하던 계정은 목록에서 뺀다. 새 주소로 접속하면 다시 나온다."""
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO device (id, account, made) SELECT DISTINCT ? || account, account, 0 FROM active "
+                "WHERE account NOT IN (SELECT account FROM device)", (SHARED,))
+            self.db.execute("UPDATE device SET revoked = 1 WHERE id LIKE ?", (SHARED + "%",))
+
     def devices(self, now: Optional[float] = None) -> List[dict]:
-        """계정마다 확장이 마지막으로 접속한 날과 그 뒤로 지난 날수. 오래된 것부터."""
+        """확장을 넣은 PC마다 마지막으로 접속한 날, 지난 날수, 확장 버전, 쓰고 있는 정책의 번호. 오래된 것부터.
+
+        공용 주소로 접속한 계정은 PC를 구별하지 못해 계정마다 한 줄이다. 아직 접속한 적이 없으면 last가 비어 있다.
+        """
         today = date.fromtimestamp(time.time() if now is None else now)
-        return [
-            {"name": name, "last": day, "days": (today - date.fromisoformat(day)).days}
-            for name, day in self._query("SELECT account, MAX(day) FROM active GROUP BY 1 ORDER BY 2, 1", [])
-        ]
+        since = lambda day: (today - date.fromisoformat(day)).days  # noqa: E731
+        rows, known = [], set()
+        for key, account, seen, version, policy, revoked in self._query(
+                "SELECT id, account, seen, version, policy, revoked FROM device", []):
+            known.add(account)
+            if revoked:
+                continue
+            last = self._day(seen) if seen else ""
+            shared = key.startswith(SHARED)
+            rows.append({"id": "" if shared else key[:12], "name": account, "last": last,
+                         "days": since(last) if last else None, "version": version, "policy": policy, "shared": shared})
+        # 이 표를 두기 전부터 접속하던 계정
+        for name, day in self._query("SELECT account, MAX(day) FROM active GROUP BY 1", []):
+            if name not in known:
+                rows.append({"id": "", "name": name, "last": day, "days": since(day),
+                             "version": "", "policy": "", "shared": True})
+        return sorted(rows, key=lambda row: (row["last"] or "9999", row["name"]))
 
     def log_policy(self, policy: dict, now: Optional[float] = None) -> None:
         with self.lock, self.db:
@@ -312,13 +455,17 @@ class Store:
             )
 
     def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str, str]],
-            now: Optional[float] = None) -> None:
+            now: Optional[float] = None, event_id: Optional[str] = None) -> bool:
+        """보고를 저장한다. 이미 받은 번호의 보고면 저장하지 않고 False를 돌려준다."""
         now = time.time() if now is None else now
         if now - self.purged > 86400:
             self.purge(now)
         self.touch(account, now)
         event = secrets.token_hex(8)
         with self.lock, self.db:
+            if event_id and not self.db.execute(
+                    "INSERT OR IGNORE INTO received VALUES (?, ?)", (event_id, int(now))).rowcount:
+                return False
             self.db.executemany(
                 "INSERT INTO finding (ts, event, account, site, ip, category, value, result) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -329,6 +476,7 @@ class Store:
                 "ON CONFLICT (day, category, site, result) DO UPDATE SET n = n + 1",
                 [(self._day(now), category, site, result) for category, _, result in findings],
             )
+        return True
 
     def seen(self, account: str, since: int) -> bool:
         """그 계정의 보고가 since 뒤에 들어왔는지. 직원 PC의 설치 마법사가 연결을 확인할 때 쓴다."""
@@ -571,7 +719,7 @@ def check_password(password: str, saved: object) -> bool:
 
 
 def load_settings(directory: Path) -> dict:
-    """server.json을 읽는다. 보고 키가 없으면 만든다(저장은 하지 않는다)."""
+    """server.json을 읽는다. 보고 키와 설치 키가 없으면 만든다(저장은 하지 않는다)."""
     path = directory / "server.json"
     try:
         data = json.loads(path.read_text("utf-8"))
@@ -581,8 +729,11 @@ def load_settings(directory: Path) -> dict:
         raise config.ConfigError(f"서버 설정 파일을 읽지 못했습니다: {path} ({e})") from e
     if not isinstance(data, dict):
         raise config.ConfigError(f"서버 설정 파일이 올바르지 않습니다: {path}")
-    if not isinstance(data.get("report_key"), str):
-        data["report_key"] = secrets.token_urlsafe(18)
+    # report_key는 공용 보고 주소, join_key는 확장 설치 마법사의 주소에 쓴다.
+    # 설치 마법사를 본 사람이 공용 보고 주소까지 알게 되지 않도록 따로 둔다.
+    for name in ("report_key", "join_key"):
+        if not isinstance(data.get(name), str):
+            data[name] = secrets.token_urlsafe(18)
     return data
 
 
@@ -672,6 +823,7 @@ class App:
         self.restart = False
         self.backup_error = ""
         self.backup_tried = 0.0
+        self.trust = tls.trust  # 이 PC가 인증서를 믿게 하는 일. 테스트에서 바꿔 끼운다.
         store.keep_days = self.keep_days
         store.audit_days = self.audit_days
         store.purge()  # 정한 보관 기간을 넣은 뒤에 지워야 한다.
@@ -804,6 +956,10 @@ class App:
         except ValueError:
             return clean_policy({})  # 손으로 고치다 틀렸으면 안전하게 모두 가린다.
 
+    @property
+    def policy_version(self) -> str:
+        return policy_version(self.policy)
+
     def set_policy(self, policy: dict) -> None:
         self.settings["policy"] = policy
         save_settings(self.directory, self.settings)
@@ -819,9 +975,16 @@ class App:
         """직원 PC에서 열 확장 설치 마법사의 주소."""
         if self.own_cert:
             # 인증서를 등록하기 전이라 http로 연다. # 뒤는 서버로 보내지 않으므로 보고 키가 새지 않는다.
-            url = self.url("/start#" + self.settings["report_key"], external=True)
+            url = self.url("/start#" + self.settings["join_key"], external=True)
             return url.replace("https://", "http://", 1)
-        return self.url("/join/" + self.settings["report_key"], external=True)
+        return self.url("/join/" + self.settings["join_key"], external=True)
+
+    def new_key(self, name: str) -> None:
+        """설치 주소나 공용 보고 주소를 새로 만든다. 예전 주소는 그때부터 쓸 수 없다."""
+        self.settings[name] = secrets.token_urlsafe(18)
+        save_settings(self.directory, self.settings)
+        if name == "report_key":
+            self.store.forget_shared()
 
     @property
     def setup_url(self) -> Optional[str]:
@@ -883,9 +1046,17 @@ class App:
                 return None
             return session
 
-    def apply_setup(self, user: str, password: str, scope: str, keep_days: int) -> bool:
-        """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True."""
-        before = self.host
+    def apply_setup(self, user: str, password: str, scope: str, keep_days: int, https: bool = False) -> bool:
+        """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True.
+
+        https면 인증서를 만들어 HTTPS를 켠다. 만들 도구가 없으면 ValueError를 내고 아무것도 바꾸지 않는다.
+        """
+        before = self.host, self.scheme
+        if https and scope == "lan" and self.scheme == "http":
+            self.settings["https"] = tls.make(self.directory)
+            self.scheme, self.own_cert = "https", self.directory / tls.CERT
+            # 운영체제가 확인 창을 띄운다. 응답을 기다리게 하지 않는다.
+            threading.Thread(target=self.trust, args=(self.own_cert,), daemon=True).start()
         self.users[user] = dict(hash_password(password), role="admin")
         self.settings["host"] = "0.0.0.0" if scope == "lan" else "127.0.0.1"
         self.settings["keep_days"] = keep_days
@@ -895,7 +1066,7 @@ class App:
         with self.lock:
             self.sessions.clear()
         self.setup_token = None
-        return self.host != before
+        return (self.host, self.scheme) != before
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1003,7 +1174,7 @@ class Handler(BaseHTTPRequestHandler):
         """위쪽의 종에 띄울 알림."""
         app = self.app
         alerts = []
-        quiet = sum(d["days"] >= QUIET_DAYS for d in app.store.devices())
+        quiet = sum(d["days"] is not None and d["days"] >= QUIET_DAYS for d in app.store.devices())
         if quiet:
             alerts.append({"text": f"{QUIET_DAYS}일 넘게 접속하지 않은 계정이 {quiet}개 있습니다. 확장이 꺼졌을 수 있습니다.",
                            "href": "/#extension"})
@@ -1048,14 +1219,59 @@ class Handler(BaseHTTPRequestHandler):
             token.encode("utf-8"), expected.encode("utf-8")
         )
 
-    def _key_ok(self, key: str) -> bool:
-        return hmac.compare_digest(key.encode("utf-8"), self.app.settings["report_key"].encode("utf-8"))
+    def _key_ok(self, key: str, name: str = "report_key") -> bool:
+        return hmac.compare_digest(key.encode("utf-8"), self.app.settings[name].encode("utf-8"))
+
+    def _sender(self, key: str, claimed: object) -> Optional[Tuple[str, str]]:
+        """보고 주소나 정책 주소의 키가 누구의 것인지. (기기, 계정). 모르는 키면 None.
+
+        기기 키면 설치할 때 정한 계정을 쓰고 확장이 보낸 이름은 믿지 않는다.
+        공용 보고 주소에는 기기 키가 없으므로 확장이 보낸 이름을 쓴다.
+        """
+        if self._key_ok(key):
+            try:
+                account = _clean(claimed, 100)
+            except ValueError:
+                account = ""
+            return (SHARED + account if account else "", account)
+        account = self.app.store.owner(key) if 16 <= len(key) <= 64 else None
+        return None if account is None else (device_id(key), account)
+
+    def _devices(self) -> dict:
+        """확장 연결 상태. 관리자에게만 설치 주소를 준다."""
+        app = self.app
+        return {"devices": app.store.devices(), "quietDays": QUIET_DAYS, "extensionVersion": extension_version(),
+                "policyVersion": app.policy_version, "joinUrl": app.join_url if self._is_admin() else None}
+
+    def _manage_devices(self) -> None:
+        """관리자가 PC 한 대의 연결을 끊거나 주소를 새로 만든다."""
+        app = self.app
+        data = self._form()
+        if data is None:
+            return None
+        if not self._signed_in():
+            return self._json(401, {"error": "로그인이 필요합니다."})
+        if not self._is_admin():
+            return self._json(403, {"error": NOT_ADMIN})
+        op = data.get("op")
+        if op == "revoke":
+            short = data.get("id")
+            account = app.store.revoke(short) if isinstance(short, str) and short else None
+            if account is None:
+                return self._json(400, {"error": "그 PC를 찾지 못했습니다. 화면을 새로고침하세요."})
+            self._log("device_revoke", account)
+        elif op in ("join_key", "report_key"):
+            app.new_key(op)
+            self._log(op)
+        else:
+            return self._json(400, {"error": "할 수 없는 일입니다."})
+        return self._json(200, self._devices())
 
     def _join(self, rest: str, query: Dict[str, List[str]]) -> None:
-        """직원 PC의 확장 설치 마법사. 보고 키를 아는 사람만 연다."""
+        """직원 PC의 확장 설치 마법사. 설치 주소를 아는 사람만 연다."""
         app = self.app
         key, _, what = rest.partition("/")
-        if not self._key_ok(key):
+        if not self._key_ok(key, "join_key"):
             return self._send(404, b"not found")
         if what == "":
             return self._page("join.html")
@@ -1075,13 +1291,20 @@ class Handler(BaseHTTPRequestHandler):
         if what == "extension.zip":
             # 이 화면을 연 주소가 곧 그 PC에서 서버에 닿는 주소다. 서버 PC에서 열었으면 사내 주소를 넣는다.
             host = self.headers.get("Host", "")
-            report_url = app.report_url
+            base = app.url("", external=True)
             if HOST.match(host) and host.rsplit(":", 1)[0] not in LOCAL_HOSTS:
-                report_url = f"{app.scheme}://{host}/report/{key}"
+                base = f"{app.scheme}://{host}"
+            if not extension_version():
+                return self._json(404, {"error": "이 서버에는 확장 파일이 들어 있지 않습니다."})
+            # 이 PC만 쓰는 키를 내준다. 나중에 이 PC의 연결만 끊을 수 있다.
             try:
-                body = extension_zip(report_url, account)
+                device = app.store.enroll(account)
+                body = extension_zip(f"{base}/report/{device}", account, dict(app.policy, version=app.policy_version))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
             except OSError:
                 return self._json(404, {"error": "이 서버에는 확장 파일이 들어 있지 않습니다."})
+            app.store.log("(확장 설치)", self.client_address[0], "device_add", account)
             return self._send(200, body, "application/zip",
                               {"Content-Disposition": 'attachment; filename="garigae-extension.zip"'})
         return self._send(404, b"not found")
@@ -1126,17 +1349,22 @@ class Handler(BaseHTTPRequestHandler):
                 "keepDays": app.keep_days,
                 "keepDaysFixed": app.fixed_keep_days is not None,
                 "minPassword": MIN_PASSWORD,
+                "https": app.scheme == "https",
                 "user": next((n for n, u in app.users.items() if u.get("role") == "admin"), "admin"),
             })
         if url.path.startswith("/policy/"):
-            if not self._key_ok(url.path[len("/policy/"):]):
+            sender = self._sender(url.path[len("/policy/"):], query.get("account", [""])[0])
+            if not sender:
                 return self._send(404, b"not found")
-            try:
-                app.store.touch(_clean(query.get("account", [""])[0], 100))
-            except ValueError:
-                pass
+            device, account = sender
+            app.store.touch(account)
+            if device:
+                # 확장이 자기 버전과 지금 쓰는 정책의 번호를 알려 준다.
+                version, applied = query.get("v", [""])[0], query.get("p", [""])[0]
+                app.store.contact(device, account, version if VERSION.match(version) else "",
+                                  applied if POLICY_VERSION.match(applied) else "")
             # 확장의 백그라운드가 읽을 수 있게 한다. 주소를 아는 사람만 읽는다.
-            return self._json(200, app.policy, {"Access-Control-Allow-Origin": "*"})
+            return self._json(200, dict(app.policy, version=app.policy_version), {"Access-Control-Allow-Origin": "*"})
         if url.path.startswith("/join/"):
             return self._join(url.path[len("/join/"):], query)
         if url.path == "/login":
@@ -1179,16 +1407,14 @@ class Handler(BaseHTTPRequestHandler):
         days, filters, end = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters, end=end)
-            data["devices"] = app.store.devices()
-            data["quietDays"] = QUIET_DAYS
+            data.update(self._devices())
             data["reportUrl"] = app.report_url
-            data["joinUrl"] = app.join_url
             data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"
             data["user"] = session["user"]
             data["admin"] = self._is_admin()
             if not data["admin"]:
                 # 보고 주소를 알면 금칙어 목록까지 볼 수 있다.
-                data["reportUrl"] = data["joinUrl"] = None
+                data["reportUrl"] = None
             # 화면은 스스로 다시 읽는다. 보는 범위를 바꿨을 때만 적는다.
             if session["view"] != (days, filters, end):
                 session["view"] = (days, filters, end)
@@ -1345,19 +1571,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._save(path)
         if path in ("/api/users", "/api/password"):
             return self._users(path)
+        if path == "/api/devices":
+            return self._manage_devices()
 
         prefix, _, key = path.rpartition("/")
-        if prefix != "/report" or not self._key_ok(key):
+        if prefix != "/report":
             return self._send(404, b"not found")
+        # 확장이 응답을 읽고, 받았다는 답이 없으면 다시 보낸다.
+        readable = {"Access-Control-Allow-Origin": "*"}
         body = self._body()
         if body is None:
             return None
         try:
-            account, site, findings = parse_report(body)
+            claimed, site, findings, event = parse_report(body)
         except (ValueError, UnicodeDecodeError):
-            return self._send(400, b"bad report")
-        app.store.add(account, site, self.client_address[0], findings)
-        return self._send(204)
+            return self._send(400, b"bad report", headers=readable)
+        sender = self._sender(key, claimed)
+        if not sender:
+            return self._send(404, b"not found", headers=readable)
+        device, account = sender
+        # 같은 번호의 보고가 다시 와도 받았다고 답한다.
+        if app.store.add(account, site, self.client_address[0], findings, event_id=event) and device:
+            app.store.contact(device, account)
+        return self._send(204, headers=readable)
 
     def _about(self) -> dict:
         app = self.app
@@ -1506,11 +1742,19 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 0 <= keep_days <= 3650:
             return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
 
-        restart = app.apply_setup(user, password, scope, keep_days)
+        # 다른 PC의 보고를 받으면 따로 끄지 않는 한 암호화한다.
+        https_error = ""
+        try:
+            restart = app.apply_setup(user, password, scope, keep_days, https=data.get("https") is not False)
+        except ValueError as e:
+            https_error = str(e)
+            restart = app.apply_setup(user, password, scope, keep_days)
         self._log("setup", f"관리자 {user}, " + ("사내의 다른 PC에서도 받기" if scope == "lan" else "이 PC에서만 받기")
-                  + ", " + (f"내역 {app.keep_days}일 보관" if app.keep_days else "내역을 지우지 않음"), user=user)
+                  + ", " + (f"내역 {app.keep_days}일 보관" if app.keep_days else "내역을 지우지 않음")
+                  + (", HTTPS" if app.scheme == "https" else ""), user=user)
         self._json(200, {"reportUrl": app.report_url, "joinUrl": app.join_url, "scope": scope,
-                         "restart": restart},
+                         "restart": restart, "https": app.scheme == "https", "httpsError": https_error,
+                         "dashboardUrl": app.url("/")},
                    self._cookie(app.login(user), SESSION_SECONDS))
         print("\n설정을 마쳤습니다.", flush=True)
         if restart:
@@ -1617,18 +1861,24 @@ def main(argv: List[str]) -> int:
         return 0 if args.setup else 1
     settings = load_settings(directory)
     store = Store(directory / "reports.db")
-    own_cert = None
-    if not args.cert and isinstance(settings.get("https"), dict):  # garigae https on으로 켰다.
-        own_cert = directory / tls.CERT
-        args.cert, args.key = str(own_cert), str(directory / tls.KEY)
+
+    def certificate() -> Tuple[Optional[str], Optional[str], Optional[Path]]:
+        """인증서, 개인키, 우리가 만든 인증서인지. 마법사에서 HTTPS를 켜면 다시 열 때 달라진다."""
+        if args.cert:
+            return args.cert, args.key, None
+        if isinstance(settings.get("https"), dict):  # garigae https on이나 설정 마법사로 켰다.
+            return str(directory / tls.CERT), str(directory / tls.KEY), directory / tls.CERT
+        return None, None, None
+
+    cert, key, own_cert = certificate()
     app = App(directory, settings, store, port=args.port, host=args.host, keep_days=args.keep_days,
-              scheme="https" if args.cert else "http", setup=args.setup, own_cert=own_cert)
+              scheme="https" if cert else "http", setup=args.setup, own_cert=own_cert)
     try:
-        server = _listen(app, args.cert, args.key)
+        server = _listen(app, cert, key)
     except OSError:
         store.close()
         raise
-    save_settings(directory, settings)  # 보고 키를 남긴다.
+    save_settings(directory, settings)  # 보고 키와 설치 키를 남긴다.
     app.write_lock()
     store.log("(서버)", "", "start", f"garigae {__version__}")
 
@@ -1663,7 +1913,10 @@ def main(argv: List[str]) -> int:
                 break
             # 마법사에서 보고를 받을 PC를 바꿨다. 새 주소로 다시 연다.
             app.restart = False
-            server = _listen(app, args.cert, args.key)
+            cert, key, app.own_cert = certificate()
+            app.scheme = "https" if cert else "http"
+            server = _listen(app, cert, key)
+            app.write_lock()  # garigae serve --stop이 바뀐 주소로 찾아오게 한다.
             _announce(app)
     except KeyboardInterrupt:
         pass

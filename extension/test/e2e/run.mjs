@@ -52,11 +52,21 @@ const html = `<!doctype html><meta charset="utf-8">
 <script>${bundle.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script>`;
 
 const reports = [];
+// 관리 서버 흉내. /policy/key로 정책을 주고 /report/key로 보고를 받는다. down이면 받지 못한 것처럼 끊는다.
+const office = { down: false, policy: { actions: {}, files: "warn", words: [], version: "aaaaaaaaaaaa" }, asked: [], status: 204 };
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => (body += chunk));
   req.on("end", () => {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname.endsWith("/key") && office.down) return req.socket.destroy();
+    if (url.pathname === "/policy/key") {
+      office.asked.push(Object.fromEntries(url.searchParams));
+      res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+      return res.end(JSON.stringify(office.policy));
+    }
     reports.push(body);
+    if (url.pathname === "/report/key") res.writeHead(office.status, { "Access-Control-Allow-Origin": "*" });
     res.end();
   });
 });
@@ -392,10 +402,12 @@ const tests = {
       await page.keyboard.press("Enter");
       assert.deepStrictEqual(await got(), [name], `${name}: 첨부하기`);
     }
-    // 첨부하지 않은 것은 보고하지 않고, 첨부한 것은 파일 수만 보고한다.
+    // 첨부하지 않은 것은 보고하지 않고, 첨부한 것은 파일 수와 검사했는지만 보고한다. 붙여넣은 그림은 검사하지 못한다.
     const sent = () => reports.splice(0).flatMap((r) => JSON.parse(r).findings);
     assert.ok(!reports.join().includes("list"), "파일 이름을 보내지 않는다");
-    assert.deepStrictEqual(sent(), Array(4).fill({ category: "FILE", value: "파일 1개", result: "kept" }));
+    const first = sent();
+    assert.deepStrictEqual(first, ["kept", "kept", "kept", "unread"].map((result) => ({ category: "FILE", value: "파일 1개", result })),
+      JSON.stringify(first));
     assert.strictEqual(await page.evaluate(() => window.drops), 2, "취소해도 놓기가 끝난 것을 알린다");
 
     // 엑셀에서 복사한 셀처럼 글과 그림이 함께 있으면 글만 넣는다.
@@ -461,7 +473,7 @@ const tests = {
     await attach("members.xlsx", "make.py");
     assert.deepStrictEqual(await got(), []);
     await page.keyboard.press("Enter"); // 첫 단추: 가려서 첨부하기
-    assert.deepStrictEqual(await got(), ["input:members.csv", "input:make.py"]);
+    assert.deepStrictEqual((await got()).sort(), ["input:make.py", "input:members.csv"]);
     const full = await page.evaluate(() => window.full);
     assert.ok(full.includes("<NAME_1>,<PHONE_2>,<ADDRESS_1>"), full);
     assert.ok(!full.includes("1234-5678"));
@@ -495,8 +507,8 @@ const tests = {
     assert.deepStrictEqual(await got(), []);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter"); // 찾은 것만 가려서 첨부하기
-    const renamed = await got();
-    assert.ok(/^input:list_RRN_\d+\.txt,input:deal_RRN_\d+\.pdf$/.test(renamed.join()), renamed.join());
+    const renamed = (await got()).sort(); // 시험용 페이지는 파일을 읽는 대로 적어서 순서가 바뀔 수 있다.
+    assert.ok(/^input:deal_RRN_\d+\.pdf,input:list_RRN_\d+\.txt$/.test(renamed.join()), renamed.join());
     await configure({ actions: { RRN: "block" } });
     await page.waitForTimeout(200);
     await attach(named);
@@ -527,10 +539,104 @@ const tests = {
 
     const text = reports.join();
     const sent = reports.splice(0).flatMap((r) => JSON.parse(r).findings).filter((f) => f.category !== "PHONE" || f.value !== "010-****-8888");
-    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 2개", "kept"], ["파일 1개", "blocked"], ["파일 2개", "blocked"], ["파일 1개", "blocked"]]
-      .map(([value, result]) => ({ category: "FILE", value, result })), "파일에서 찾은 것은 보고하지 않는다");
+    // 가려서 첨부한 것, 원본을 첨부한 것, 검사하지 못한 채 첨부한 것, 막은 것을 나눠서 파일 수만 보고한다.
+    assert.deepStrictEqual(sent, [
+      ["파일 2개", "masked"], // 엑셀과 make.py
+      ["파일 1개", "kept"], // 물어보기뿐이라 그대로 첨부
+      ["파일 1개", "masked"], ["파일 1개", "unread"], // 이름을 가린 텍스트 파일과, 내용을 읽지 못한 PDF
+      ["파일 1개", "blocked"], ["파일 2개", "blocked"], ["파일 1개", "blocked"],
+    ].map(([value, result]) => ({ category: "FILE", value, result })), "파일에서 찾은 것은 보고하지 않는다: " + JSON.stringify(sent));
     assert.ok(!/members|letter|홍|list_|deal_|scan|900101/.test(text));
     await configure({ actions: {}, account: "", reportUrl: "" });
+  },
+
+  async "서버가 꺼져 있던 동안의 보고는 켜진 뒤에 한 번씩 보낸다"(kind) {
+    if (kind !== "textarea") return; // 편집기와 상관없는 일이다.
+    const base = reportUrl.replace(/\/report$/, "");
+    const stored = (key) => worker.evaluate(async (k) => (await chrome.storage.local.get(k))[k], key);
+    const ask = async (page) => {
+      // 정책은 5분에 한 번만 받는다. 시험에서는 바로 받게 한다.
+      await worker.evaluate(() => { checked = { from: "", at: 0 }; });
+      await page.reload();
+      await page.locator("textarea").first().click();
+      await page.waitForTimeout(500);
+    };
+    reports.length = 0;
+    Object.assign(office, { down: false, asked: [], status: 204, policy: { actions: { PHONE: "warn" }, files: "warn", words: [], version: "aaaaaaaaaaaa" } });
+    await configure({ account: "kim", reportUrl: `${base}/report/key` });
+    const { page, state } = await open(kind);
+    await ask(page);
+    // 확장의 버전과 쓰고 있는 정책의 번호를 알려 준다. 새 정책을 받으면 그 번호를 바로 다시 알린다.
+    const version = JSON.parse(fs.readFileSync(path.join(extension, "manifest.json"), "utf8")).version;
+    assert.deepStrictEqual(office.asked.slice(0, 2), [{ account: "kim", v: version, p: "" }, { account: "kim", v: version, p: "aaaaaaaaaaaa" }],
+      JSON.stringify(office.asked));
+    assert.strictEqual((await stored("policy")).version, "aaaaaaaaaaaa");
+
+    // 서버가 꺼져도 마지막으로 받은 정책대로 묻고, 보고는 모아 둔다.
+    office.down = true;
+    await ask(page);
+    for (const number of ["010-1111-2222", "010-3333-4444"]) {
+      await page.keyboard.type(number);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.getElementById("garigae-ask"), null, { timeout: 3000 }); // 받아 둔 정책은 물어보기다.
+      await page.keyboard.press("Enter"); // 가려서 넣기
+      await page.waitForTimeout(600);
+    }
+    assert.strictEqual(reports.length, 0);
+    const waiting = await stored("outbox");
+    assert.strictEqual(waiting.length, 2, JSON.stringify(waiting));
+    assert.ok(!JSON.stringify(waiting).includes("1111-2222"), "모아 둔 보고에도 값 전체는 없다");
+    assert.deepStrictEqual(Object.keys(waiting[0]).sort(), ["account", "findings", "id", "site", "time"]);
+
+    // 서버가 받았다고 답하지 않으면(여기서는 500) 지우지 않고 다시 보낸다. 번호가 같아 서버는 한 번만 센다.
+    Object.assign(office, { down: false, status: 500 });
+    await ask(page);
+    assert.strictEqual((await stored("outbox")).length, 2);
+    const tried = JSON.parse(reports[0]).id;
+    reports.length = 0;
+    office.status = 204;
+    await ask(page);
+    const got = reports.map((r) => JSON.parse(r));
+    assert.deepStrictEqual(got.map((r) => r.findings[0].value), ["010-****-2222", "010-****-4444"]);
+    assert.strictEqual(got[0].id, tried, "다시 보낼 때 번호가 같다");
+    assert.notStrictEqual(got[0].id, got[1].id);
+    assert.strictEqual(await stored("outbox"), undefined);
+
+    // 형식이 틀렸다는 답(400)을 받은 보고는 버린다. 다시 보내도 받지 않기 때문이다.
+    office.status = 400;
+    await page.keyboard.type("010-5555-6666");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("garigae-ask"), null, { timeout: 3000 });
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(600);
+    assert.strictEqual(await stored("outbox"), undefined);
+
+    // 한 번에 200건이 넘으면 서버가 받지 않으므로 나눠서 보낸다.
+    Object.assign(office, { status: 204 });
+    reports.length = 0;
+    await worker.evaluate(() => report({ site: "chatgpt.com", findings: Array(250).fill({ category: "PHONE", value: "010-****-0000", result: "masked" }) }).then(send));
+    await page.waitForTimeout(500);
+    assert.deepStrictEqual(reports.map((r) => JSON.parse(r).findings.length), [100, 100, 50]);
+
+    // 정책을 한 번도 받지 못했으면 설치 파일에 들어 있던 정책을 쓴다. 번호도 그것을 알린다.
+    office.down = true;
+    await configure({ deployed: { account: "lee", reportUrl: `${base}/report/key`, policy: { actions: { PHONE: "block" }, files: "warn", words: [], version: "bbbbbbbbbbbb" } } });
+    await worker.evaluate(() => chrome.storage.local.remove(["policy", "account", "reportUrl"]));
+    await ask(page);
+    await page.keyboard.type("010-7777-8888");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    assert.ok((await toast(page)).includes("보낼 수 없는 내용"), await toast(page));
+    assert.deepStrictEqual((await state()).sent.filter((t) => t.includes("7777")), []);
+    office.down = false;
+    office.asked = [];
+    await ask(page);
+    assert.strictEqual(office.asked[0].p, "bbbbbbbbbbbb", JSON.stringify(office.asked));
+    assert.strictEqual(office.asked[0].account, "lee");
+
+    await worker.evaluate(() => chrome.storage.local.remove(["policy", "deployed", "outbox"]));
+    await configure({ actions: {}, account: "", reportUrl: "" });
+    reports.length = 0;
   },
 
   async "굵은 글씨로 나뉜 값도 가려서 보낸다"(kind) {

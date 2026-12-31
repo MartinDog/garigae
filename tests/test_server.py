@@ -1,5 +1,6 @@
 """관리 서버 시험. 실제로 포트를 열고 요청을 보낸다."""
 
+import importlib.util
 import io
 import json
 import os
@@ -39,15 +40,43 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 class Parse(unittest.TestCase):
     def test_accepts_extension_report(self):
-        account, site, findings = server.parse_report(json.dumps(REPORT).encode())
-        self.assertEqual((account, site), ("kim", "chatgpt.com"))
+        account, site, findings, event = server.parse_report(json.dumps(REPORT).encode())
+        self.assertEqual((account, site, event), ("kim", "chatgpt.com", None))
         self.assertEqual(findings, [("PHONE", "010-****-5678", "masked"), ("EMAIL", "k***@example.com", "masked")])
+        body = dict(REPORT, id="0f8fad5b-d9cb-469f-a165-70867728950e")
+        self.assertEqual(server.parse_report(json.dumps(body).encode())[3], body["id"])
+
+    def test_keeps_only_values_shaped_like_the_extension_makes_them(self):
+        # 일부를 가린 모양이 아니면 원문일 수 있다. 종류와 처리 결과만 남긴다.
+        kept = {
+            "PRIVATE_KEY": "(개인키)", "JWT": "eyJh…dXJl", "API_KEY": "(키 9자)", "URL_PASSWORD": "(비밀번호 12자)",
+            "PASSWORD": "(비밀번호 8자)", "EMAIL": "k***@example.com", "RRN": "900101-1******", "PASSPORT": "M****5678",
+            "CARD": "4111-****-****-1111", "BRN": "123-**-*****", "ACCOUNT": "****6789", "DRIVER": "11-23-******-**",
+            "PHONE": "02-****-4567", "NAME": "홍**", "ADDRESS": "서울 ***", "WORD": "프******", "FILE": "파일 3개",
+        }
+        dropped = {
+            "EMAIL": "kim@example.com", "RRN": "900101-1234567", "PHONE": "010-1234-5678", "CARD": "4111 1111 1111 1111",
+            "NAME": "홍길동", "ADDRESS": "서울시 강남구 테헤란로 123", "WORD": "프로젝트 가온", "PASSWORD": "hunter2secret",
+            "JWT": "eyJhbGciOiJ9.eyJzdWIiOiIx.c2ln", "ACCOUNT": "110-123-456789", "NEW_KIND": "anything", "FILE": "급여.xlsx",
+            "PASSPORT": "M12345678", "DRIVER": "11-23-123456-78", "BRN": "123-45-67891", "API_KEY": "sk-abc…wxyz1",
+        }
+        for values, expected in ((kept, None), (dropped, "")):
+            for category, value in values.items():
+                with self.subTest(category=category, value=value):
+                    result = "kept" if category == "FILE" else "masked"
+                    body = {"findings": [{"category": category, "value": value, "result": result}]}
+                    found = server.parse_report(json.dumps(body).encode())[2]
+                    self.assertEqual(found, [(category, value if expected is None else expected, result)])
+        self.assertEqual(set(kept) - {"FILE"} | {"GITHUB_TOKEN", "AWS_KEY", "AWS_SECRET"}, set(server.LABELS))
+        self.assertEqual(set(server.VALUES) - {"FILE"}, set(server.LABELS))
 
     def test_rejects_malformed(self):
         bad = [
             b"not json", b"[]", b"{}", b'{"findings": []}', b'{"findings": ["x"]}',
             b'{"findings": [{"category": "<b>", "value": "x"}]}',
-            b'{"findings": [{"category": "EMAIL", "value": 1}]}',
+            b'{"findings": [{"category": "EMAIL", "value": "x", "result": "unread"}]}',
+            b'{"id": "short", "findings": [{"category": "EMAIL", "value": "x"}]}',
+            b'{"id": 1, "findings": [{"category": "EMAIL", "value": "x"}]}',
             b'{"account": 1, "findings": [{"category": "EMAIL", "value": "x"}]}',
             json.dumps({"findings": [{"category": "EMAIL", "value": "x"}] * 201}).encode(),
             b"\xff\xfe",
@@ -58,12 +87,13 @@ class Parse(unittest.TestCase):
                     server.parse_report(body)
 
     def test_trims_long_and_control_characters(self):
-        body = {"account": "kim\n\x00" + "a" * 500, "findings": [{"category": "EMAIL", "value": "v" * 500}]}
-        account, site, findings = server.parse_report(json.dumps(body).encode())
+        body = {"account": "kim\n\x00" + "a" * 500, "findings": [{"category": "EMAIL", "value": "v" * 500},
+                                                               {"category": "EMAIL", "value": 1}]}
+        account, site, findings, _ = server.parse_report(json.dumps(body).encode())
         self.assertEqual(len(account), 100)
         self.assertNotIn("\n", account)
         self.assertEqual(site, "")
-        self.assertEqual(len(findings[0][1]), 100)
+        self.assertEqual([f[1] for f in findings], ["", ""])
 
 
 class StoreTest(unittest.TestCase):
@@ -293,6 +323,8 @@ class Http(unittest.TestCase):
         self.store = server.Store(self.directory / "reports.db")
         self.addCleanup(self.store.close)
         self.app = server.App(self.directory, settings, self.store, port=0)
+        self.trusted = []
+        self.app.trust = self.trusted.append  # 운영체제의 인증서 확인 창을 띄우지 않는다.
         quiet = mock.patch.object(server, "print", create=True)  # 서버의 안내 출력을 숨긴다.
         quiet.start()
         self.addCleanup(quiet.stop)
@@ -364,17 +396,17 @@ class Reports(Http):
         self.assertEqual(self.data()["totals"]["findings"], 0)
 
     def test_csv(self):
-        body = dict(REPORT, account="=cmd()", findings=[{"category": "PHONE", "value": "+82 10-****-5678"}])
+        body = dict(REPORT, account="=cmd()", findings=[{"category": "WORD", "value": "+****"}])
         self.report(body)
         self.report()
         self.login()
-        status, headers, raw = self.request("/export.csv?category=PHONE")
+        status, headers, raw = self.request("/export.csv?category=WORD")
         self.assertEqual(status, 200)
         self.assertIn("attachment", headers["Content-Disposition"])
         lines = raw.decode("utf-8-sig").splitlines()
         self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP,처리 결과")
-        self.assertEqual(len(lines), 3)
-        self.assertTrue(any(",'=cmd()," in line and ",'+82 10-****-5678," in line for line in lines))
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(",'=cmd()," in line and ",'+****," in line for line in lines))
 
 
 class Login(Http):
@@ -442,7 +474,8 @@ class Setup(Http):
     configured = False
 
     def setup(self, **changes):
-        body = {"token": self.app.setup_token, "user": "admin", "password": PASSWORD, "scope": "local", "keepDays": 30}
+        body = {"token": self.app.setup_token, "user": "admin", "password": PASSWORD, "scope": "local", "keepDays": 30,
+                "https": False}
         body.update(changes)
         status, headers, raw = self.request("/api/setup", json_body=body, cookie=False)
         if status == 200:
@@ -481,8 +514,8 @@ class Setup(Http):
         token = self.app.setup_token
         status, result = self.setup()
         self.assertEqual(status, 200)
-        self.assertEqual(result, {"reportUrl": self.report_url, "joinUrl": self.app.join_url,
-                                  "scope": "local", "restart": False})
+        self.assertEqual(result, {"reportUrl": self.report_url, "joinUrl": self.app.join_url, "scope": "local",
+                                  "restart": False, "https": False, "httpsError": "", "dashboardUrl": self.base + "/"})
         self.assertEqual(self.data()["keepDays"], 30)  # 바로 로그인된 상태다
         saved = (self.directory / "server.json").read_text("utf-8")
         self.assertNotIn(PASSWORD, saved)
@@ -503,6 +536,37 @@ class Setup(Http):
         self.server.server_close()
         self.listen()
         self.assertEqual(self.data()["scope"], "lan")  # 다시 열어도 로그인이 이어진다.
+
+    def test_this_pc_only_stays_plain(self):
+        # 이 PC에서만 받으면 암호화할 것이 없다.
+        status, result = self.setup(https=True)
+        self.assertEqual((status, result["https"], result["restart"]), (200, False, False))
+        self.assertNotIn("https", self.app.settings)
+
+    @unittest.skipUnless(shutil.which("openssl") or importlib.util.find_spec("cryptography"), "인증서를 만들 도구가 필요하다")
+    def test_other_pcs_are_encrypted_unless_turned_off(self):
+        body = {"token": self.app.setup_token, "user": "admin", "password": PASSWORD, "scope": "lan", "keepDays": 30}
+        status, _, raw = self.request("/api/setup", json_body=body, cookie=False)
+        result = json.loads(raw)
+        self.assertEqual((status, result["https"], result["restart"], result["httpsError"]), (200, True, True, ""))
+        self.thread.join(5)
+        self.assertEqual(self.app.scheme, "https")
+        self.assertTrue((self.directory / tls.CERT).exists())
+        self.assertIn("until", json.loads((self.directory / "server.json").read_text("utf-8"))["https"])
+        self.assertTrue(result["dashboardUrl"].startswith("https://127.0.0.1:"))
+        self.assertTrue(result["joinUrl"].startswith("http://") and "/start#" in result["joinUrl"])
+        for _ in range(50):  # 이 PC가 인증서를 믿게 하는 일은 뒤에서 한다.
+            if self.trusted:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.trusted, [self.directory / tls.CERT])
+
+    def test_without_a_tool_it_says_so_and_stays_plain(self):
+        with mock.patch.object(tls, "make", side_effect=ValueError("인증서를 만들 도구가 없습니다.")):
+            status, result = self.setup(scope="lan", https=True)
+        self.assertEqual((status, result["https"], result["httpsError"]), (200, False, "인증서를 만들 도구가 없습니다."))
+        self.assertEqual((self.app.scheme, self.app.host), ("http", "0.0.0.0"))
+        self.assertTrue(self.app.configured)
 
     def test_rerun_replaces_password_and_signs_out_others(self):
         self.setup()
@@ -529,10 +593,14 @@ class Join(Http):
 
     def setUp(self):
         super().setUp()
-        self.join = "/join/" + self.app.settings["report_key"]
+        self.join = "/join/" + self.app.settings["join_key"]
 
-    def test_needs_the_report_key(self):
+    def test_needs_the_join_key(self):
         self.assertEqual(self.request("/join/wrong")[0], 404)
+        # 공용 보고 주소를 아는 것으로는 설치 마법사를 열 수 없고, 설치 주소로는 보고하지 못한다.
+        self.assertEqual(self.request("/join/" + self.app.settings["report_key"])[0], 404)
+        self.assertEqual(self.report(url=self.base + "/report/" + self.app.settings["join_key"]), 404)
+        self.assertNotEqual(self.app.settings["report_key"], self.app.settings["join_key"])
         self.assertEqual(self.request("/join/wrong/extension.zip?account=kim")[0], 404)
         self.assertEqual(self.request("/join/wrong/status?account=kim")[0], 404)
         self.assertEqual(self.request(self.join + "/other")[0], 400)
@@ -561,8 +629,21 @@ class Join(Http):
             self.assertIn("garigae-extension/" + name, names)
         self.assertFalse([n for n in names if "/test/" in n or n.endswith(".md")])
         deploy = json.loads(z.read("garigae-extension/deploy.json").decode("utf-8"))
-        # 서버 PC(127.0.0.1)에서 내려받아 나눠 줘도 다른 PC가 쓸 주소가 들어간다.
-        self.assertEqual(deploy, {"reportUrl": self.app.report_url, "account": "김철수"})
+        # 서버 PC(127.0.0.1)에서 내려받아 나눠 줘도 다른 PC가 쓸 주소가 들어간다. 키는 이 PC만의 것이다.
+        prefix = self.app.url("/report/", external=True)
+        self.assertTrue(deploy["reportUrl"].startswith(prefix))
+        key = deploy["reportUrl"][len(prefix):]
+        self.assertEqual(self.store.owner(key), "김철수")
+        self.assertNotIn(key, (self.app.settings["report_key"], self.app.settings["join_key"]))
+        self.assertEqual(deploy["account"], "김철수")
+        # 지금의 회사 정책이 들어 있어, 서버에서 처음 받기 전에도 그대로 가린다.
+        self.assertEqual(deploy["policy"], dict(self.app.policy, version=self.app.policy_version))
+        self.assertEqual(sorted(deploy), ["account", "policy", "reportUrl"])
+        # 내려받을 때마다 다른 키를 내준다. 키 자체는 저장하지 않는다.
+        other = json.loads(self.unzip(self.join + "/extension.zip?account=kim").read("garigae-extension/deploy.json"))
+        self.assertNotEqual(other["reportUrl"], deploy["reportUrl"])
+        self.assertNotIn(key.encode(), (self.directory / "reports.db").read_bytes())
+        self.assertIn(("(확장 설치)", "device_add", "kim"), [(r[1], r[3], r[4]) for r in self.store.audit({})])
 
     def test_download_uses_the_address_the_pc_reached(self):
         path = self.join + "/extension.zip?account=kim"
@@ -570,12 +651,12 @@ class Join(Http):
         with OPENER.open(req, timeout=5) as res:
             z = zipfile.ZipFile(io.BytesIO(res.read()))
         deploy = json.loads(z.read("garigae-extension/deploy.json").decode("utf-8"))
-        self.assertEqual(deploy["reportUrl"],
-                         "http://192.168.0.10:8787/report/" + self.app.settings["report_key"])
+        self.assertTrue(deploy["reportUrl"].startswith("http://192.168.0.10:8787/report/"))
         req = urllib.request.Request(self.base + path, headers={"Host": 'evil"}/<x>'})
         with OPENER.open(req, timeout=5) as res:
             z = zipfile.ZipFile(io.BytesIO(res.read()))
-        self.assertEqual(json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"], self.app.report_url)
+        self.assertTrue(json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"]
+                        .startswith(self.app.url("/report/", external=True)))
 
     def test_download_needs_a_name(self):
         self.assertEqual(self.request(self.join + "/extension.zip")[0], 400)
@@ -600,6 +681,159 @@ class Join(Http):
         self.assertEqual(self.data()["joinUrl"], self.base + self.join)
 
 
+class Devices(Http):
+    """직원 PC마다 내준 키, 다시 온 보고, 확장이 알려 주는 버전."""
+
+    def enroll(self, account):
+        path = "/join/%s/extension.zip?account=%s" % (self.app.settings["join_key"], account)
+        z = zipfile.ZipFile(io.BytesIO(self.request(path)[2]))
+        return json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"]
+
+    def devices(self):
+        return {d["name"]: d for d in self.data()["devices"]}
+
+    def manage(self, **body):
+        status, _, raw = self.request("/api/devices", json_body=body)
+        return status, json.loads(raw) if raw.startswith(b"{") else {}
+
+    def test_the_server_decides_whose_report_it_is(self):
+        url = self.enroll("kim")
+        self.assertEqual(self.report(dict(REPORT, account="boss"), url), 204)
+        self.login()
+        self.assertEqual([a["name"] for a in self.data()["accounts"]], ["kim"])
+        # 공용 보고 주소에는 기기 키가 없어 확장이 보낸 이름을 쓴다.
+        self.assertEqual(self.report(dict(REPORT, account="lee")), 204)
+        self.assertEqual(sorted(a["name"] for a in self.data()["accounts"]), ["kim", "lee"])
+        self.assertEqual(self.report(url=self.base + "/report/" + "x" * 32), 404)
+
+    def test_a_report_sent_again_is_stored_once(self):
+        url = self.enroll("kim")
+        body = json.dumps(dict(REPORT, id="0f8fad5b-d9cb-469f-a165-70867728950e")).encode()
+        for _ in range(3):
+            status, headers, _ = self.request(url, body)
+            # 확장이 받았다는 답을 읽을 수 있어야 한다.
+            self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (204, "*"))
+        self.assertEqual(self.report(dict(REPORT, id="1f8fad5b-d9cb-469f-a165-70867728950e"), url), 204)
+        self.login()
+        self.assertEqual(self.data()["totals"]["findings"], 4)
+        month = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
+        self.assertEqual(month["totals"]["masked"], 4)
+        # 번호가 없는 예전 확장의 보고는 올 때마다 저장한다.
+        self.report(), self.report()
+        self.assertEqual(self.data()["totals"]["findings"], 8)
+        for status, path in ((400, url), (404, self.base + "/report/" + "x" * 32)):
+            got, headers, _ = self.request(path, b"{}" if status == 400 else body)
+            self.assertEqual((got, headers["Access-Control-Allow-Origin"]), (status, "*"))
+
+    def test_old_report_numbers_are_forgotten(self):
+        now = time.time()
+        add = lambda at: self.store.add("kim", "s", "ip", [("EMAIL", "", "masked")], now=at, event_id="a" * 20)  # noqa: E731
+        self.assertTrue(add(now - 50 * 86400))
+        self.assertFalse(add(now - 50 * 86400))
+        self.store.purge(now)
+        self.assertTrue(add(now))
+
+    def test_one_pc_can_be_cut_off(self):
+        kim, lee = self.enroll("kim"), self.enroll("lee")
+        self.assertEqual((self.report(url=kim), self.report(url=lee)), (204, 204))
+        policy = kim.replace("/report/", "/policy/")
+        self.assertEqual(self.request(policy)[0], 200)
+        self.login()
+        short = self.devices()["kim"]["id"]
+        self.assertEqual(len(short), 12)
+        self.assertEqual(self.manage(op="revoke", id="nope")[0], 400)
+        status, result = self.manage(op="revoke", id=short)
+        self.assertEqual((status, [d["name"] for d in result["devices"]]), (200, ["lee"]))
+        self.assertEqual((self.report(url=kim), self.request(policy)[0], self.report(url=lee)), (404, 404, 204))
+        self.assertEqual(self.manage(op="revoke", id=short)[0], 400)  # 이미 끊었다.
+        self.assertIn(("device_revoke", "kim"), [(r[3], r[4]) for r in self.store.audit({})])
+        self.assertEqual(self.manage(op="other")[0], 400)
+
+    def test_only_an_admin_cuts_off(self):
+        self.enroll("kim")
+        self.assertEqual(self.manage(op="join_key")[0], 401)
+        self.login()
+        short = self.devices()["kim"]["id"]
+        self.request("/api/users", json_body={"op": "add", "name": "viewer1", "role": "viewer", "password": PASSWORD})
+        self.cookie = None
+        self.assertEqual(self.login(user="viewer1"), 200)
+        self.assertEqual(self.manage(op="revoke", id=short)[0], 403)
+        self.assertIsNone(self.data()["joinUrl"])
+
+    def test_the_extension_tells_its_version_and_policy(self):
+        url = self.enroll("kim").replace("/report/", "/policy/")
+        self.login()
+        d = self.data()
+        self.assertEqual((d["extensionVersion"], d["policyVersion"]),
+                         (json.loads((server.extension_dir() / "manifest.json").read_text("utf-8"))["version"],
+                          self.app.policy_version))
+        # 내려받기만 하고 아직 넣지 않았다.
+        self.assertEqual(self.devices()["kim"], {"id": mock.ANY, "name": "kim", "last": "", "days": None,
+                                                 "version": "", "policy": "", "shared": False})
+        current = json.loads(self.request(url + "?v=0.9.0&p=" + "0" * 12)[2])["version"]
+        self.assertEqual(current, self.app.policy_version)
+        kim = self.devices()["kim"]
+        self.assertEqual((kim["version"], kim["policy"], kim["days"]), ("0.9.0", "0" * 12, 0))
+        self.request(url + "?v=0.9.0&p=" + current)
+        self.assertEqual(self.devices()["kim"]["policy"], self.app.policy_version)
+        # 정책을 바꾸면 번호가 달라진다. 확장이 새 번호를 알려 줄 때까지는 예전 정책을 쓰는 것이다.
+        self.request("/api/policy", json_body={"files": "block"})
+        self.assertNotEqual(self.app.policy_version, current)
+        self.assertEqual(self.devices()["kim"]["policy"], current)
+        # 이상한 값은 적지 않는다. 알려 주지 않으면 전의 값을 그대로 둔다.
+        self.request(url + "?v=%3Cb%3E&p=zzz")
+        self.assertEqual((self.devices()["kim"]["version"], self.devices()["kim"]["policy"]), ("0.9.0", current))
+        self.assertTrue(server.newer("0.10.0", "0.9.9") and not server.newer("0.9.0", "0.9.0"))
+
+    def test_the_shared_address_has_one_line_per_account(self):
+        shared = self.base + "/policy/" + self.app.settings["report_key"]
+        self.request(shared + "?account=lee&v=0.8.0")
+        self.request(shared + "?account=lee")
+        self.request(shared)  # 이름이 없으면 적을 데가 없다.
+        self.store.touch("old", time.time() - 3 * 86400)  # 이 표를 두기 전부터 접속하던 계정
+        self.login()
+        d = self.devices()
+        self.assertEqual(sorted(d), ["lee", "old"])
+        self.assertEqual((d["lee"]["shared"], d["lee"]["id"], d["lee"]["version"]), (True, "", "0.8.0"))
+        self.assertEqual((d["old"]["shared"], d["old"]["days"], d["old"]["version"]), (True, 3, ""))
+        self.assertEqual(self.data()["devices"][0]["name"], "old")  # 오래된 것부터
+
+    def test_addresses_can_be_replaced(self):
+        kim = self.enroll("kim")
+        old_join, old_shared = self.app.settings["join_key"], self.report_url
+        self.request(old_shared.replace("/report/", "/policy/") + "?account=lee")
+        self.store.touch("old")  # 이 표를 두기 전부터 접속하던 계정
+        self.login()
+        status, result = self.manage(op="join_key")
+        self.assertEqual((status, result["joinUrl"]), (200, self.app.join_url))
+        self.assertEqual(self.request("/join/" + old_join)[0], 404)
+        self.assertEqual(self.request("/join/" + self.app.settings["join_key"])[0], 200)
+        self.assertEqual((self.report(url=kim), self.report(url=old_shared)), (204, 204))  # 이미 넣은 확장은 그대로 쓴다.
+        self.assertEqual(self.manage(op="report_key")[0], 200)
+        self.assertEqual((self.report(url=kim), self.report(url=old_shared)), (204, 404))
+        self.assertEqual(sorted(self.devices()), ["kim"])
+        # 새 공용 주소로 다시 접속하면 목록에 다시 나온다.
+        self.request(self.app.report_url.replace("/report/", "/policy/") + "?account=lee")
+        self.assertEqual(sorted(self.devices()), ["kim", "lee"])
+        saved = json.loads((self.directory / "server.json").read_text("utf-8"))
+        self.assertEqual((saved["join_key"], saved["report_key"]),
+                         (self.app.settings["join_key"], self.app.settings["report_key"]))
+        self.assertEqual([r[3] for r in self.store.audit({}) if r[3].endswith("_key")], ["report_key", "join_key"])
+
+    def test_unused_keys_are_removed_and_there_is_a_limit(self):
+        now = time.time()
+        key = self.store.enroll("kim", now=now - 40 * 86400)
+        used = self.store.enroll("lee", now=now - 40 * 86400)
+        self.store.contact(server.device_id(used), "lee", now=now - 39 * 86400)
+        self.store.purge(now)
+        self.assertEqual((self.store.owner(key), self.store.owner(used)), (None, "lee"))
+        with mock.patch.object(server, "MAX_DEVICES", 1):
+            with self.assertRaises(ValueError):
+                self.store.enroll("park")
+            path = "/join/%s/extension.zip?account=park" % self.app.settings["join_key"]
+            self.assertEqual(self.request(path)[0], 400)
+
+
 class Policy(Http):
     def setUp(self):
         super().setUp()
@@ -610,7 +844,8 @@ class Policy(Http):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         policy = json.loads(body)
-        self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": []})
+        self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": [],
+                                  "version": self.app.policy_version})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
     def test_admin_changes_it(self):
@@ -691,12 +926,14 @@ class Files(Http):
 
     def test_attachments_are_counted_apart(self):
         self.report()
-        for account, result in (("kim", "kept"), ("kim", "blocked"), ("lee", "kept"), ("kim", "kept")):
+        for account, result in (("kim", "kept"), ("kim", "blocked"), ("lee", "kept"), ("kim", "kept"),
+                                ("lee", "masked"), ("lee", "unread"), ("lee", "unread")):
             self.assertEqual(self.attach(account, result), 204)
         self.login()
         d = self.data()
-        self.assertEqual((d["totals"]["findings"], d["totals"]["events"], d["totals"]["accounts"], d["rows"]), (2, 1, 1, 6))
-        self.assertEqual(d["files"], [{"kept": 2, "blocked": 1, "name": "kim"}, {"kept": 1, "blocked": 0, "name": "lee"}])
+        self.assertEqual((d["totals"]["findings"], d["totals"]["events"], d["totals"]["accounts"], d["rows"]), (2, 1, 1, 9))
+        self.assertEqual(d["files"], [{"masked": 1, "kept": 1, "unread": 2, "blocked": 0, "name": "lee"},
+                                      {"masked": 0, "kept": 2, "unread": 0, "blocked": 1, "name": "kim"}])
         self.assertEqual(sum(day["count"] for day in d["daily"]), 2)
         self.assertNotIn("FILE", d["options"]["category"] + [c["name"] for c in d["categories"]])
         self.assertIn("lee", d["options"]["account"])
@@ -704,9 +941,11 @@ class Files(Http):
         d = self.data("?days=7&account=lee&category=PHONE")
         self.assertEqual(([f["name"] for f in d["files"]], d["recent"], d["rows"]), (["lee"], [], 0))
         text = self.request("/export.csv?days=7")[2].decode("utf-8-sig")
-        self.assertEqual((sum("첨부" in line.split(",") for line in text.splitlines()), text.count("파일 2개")), (3, 4))
+        results = [line.split(",")[-1] for line in text.splitlines() if "파일 2개" in line]
+        self.assertEqual({r: results.count(r) for r in set(results)},
+                         {"원본 첨부": 3, "가려서 첨부": 1, "검사 못 한 파일 첨부": 2, "첨부 차단": 1})
         m = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
-        self.assertEqual(m["fileCounts"], {"kept": 3, "blocked": 1})
+        self.assertEqual(m["fileCounts"], {"masked": 1, "kept": 3, "unread": 2, "blocked": 1})
         self.assertEqual((sum(m["totals"].values()), sum(s["count"] for s in m["sites"])), (2, 2))
         self.assertNotIn("FILE", [c["name"] for c in m["categories"]])
 
@@ -754,8 +993,11 @@ class Files(Http):
         self.assertEqual([(x["name"], x["days"]) for x in d["devices"]], [("lee", 7), ("park", 6), ("kim", 0)])
         self.assertEqual(d["quietDays"], 7)
 
-    def test_attachments_are_never_masked(self):
-        self.assertEqual(self.attach("kim", "masked"), 400)
+    def test_only_files_can_be_unread(self):
+        self.assertEqual(self.attach("kim", "unread"), 204)
+        self.assertEqual(self.attach("kim", "opened"), 400)
+        body = dict(REPORT, findings=[{"category": "PHONE", "value": "010-****-5678", "result": "unread"}])
+        self.assertEqual(self.report(body), 400)
 
     def test_old_policy_asks(self):
         self.app.settings["policy"] = {"actions": {"PHONE": "block"}, "words": []}
@@ -965,8 +1207,14 @@ class Https(Http):
 
     def test_join_address_keeps_the_key_out_of_plain_requests(self):
         url = urllib.parse.urlsplit(self.app.join_url)
-        self.assertEqual((url.scheme, url.path, url.fragment), ("http", "/start", self.app.settings["report_key"]))
+        self.assertEqual((url.scheme, url.path, url.fragment), ("http", "/start", self.app.settings["join_key"]))
         self.assertTrue(self.app.report_url.startswith("https://"))
+        # 내려받은 확장의 PC별 보고 주소도 암호화한 주소다.
+        body = self.request("/join/%s/extension.zip?account=kim" % self.app.settings["join_key"])[2]
+        deploy = json.loads(zipfile.ZipFile(io.BytesIO(body)).read("garigae-extension/deploy.json"))
+        self.assertTrue(deploy["reportUrl"].startswith("https://"))
+        self.assertEqual(self.report(url=deploy["reportUrl"].replace(urllib.parse.urlsplit(deploy["reportUrl"]).netloc,
+                                                                    urllib.parse.urlsplit(self.base).netloc)), 204)
 
     def test_slow_or_broken_clients_do_not_block_others(self):
         import socket
@@ -1137,7 +1385,7 @@ class Control(Http):
         status = server.control(self.directory)
         self.assertEqual((status["configured"], status["setupUrl"]), (True, None))
         self.assertEqual(status["dashboardUrl"], self.base + "/")
-        self.assertTrue(status["joinUrl"].endswith("/join/" + self.app.settings["report_key"]))
+        self.assertTrue(status["joinUrl"].endswith("/join/" + self.app.settings["join_key"]))
 
     def test_setup_reopens_the_wizard(self):
         self.assertIsNone(self.app.setup_token)

@@ -506,7 +506,8 @@
       case "ADDRESS":
         return value.slice(0, 2) + " ***"; // 시·도까지만
       default:
-        return `${value.slice(0, 4)}…${value.slice(-4)}`;
+        // 짧은 값은 앞뒤 네 글자만 보여도 거의 다 드러난다.
+        return value.length >= 16 ? `${value.slice(0, 4)}…${value.slice(-4)}` : `(키 ${value.length}자)`;
     }
   }
 

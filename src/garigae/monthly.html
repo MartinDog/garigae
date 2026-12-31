@@ -182,9 +182,11 @@ function render(data) {
     + (data.words ? `회사가 정한 금칙어는 ${fmt(data.words)}개입니다. ` : "회사가 정한 금칙어는 없습니다. ")
     + (data.policyChanges.length ? "처리 방법이나 금칙어를 바꾼 날: " + data.policyChanges.map((d) => korean(d).slice(6)).join(", ") : "이 기간에 처리 방법을 바꾸지 않았습니다.");
   const f = data.fileCounts;
-  $("attached").hidden = !data.files && !f.kept && !f.blocked;
+  const attached = f.masked + f.kept + f.unread;
+  $("attached").hidden = !data.files && !attached && !f.blocked;
   $("attached").textContent = `첨부 파일(위의 건수에 넣지 않음): ${data.files ? { warn: "물어보기", strict: "검사한 파일만", block: "막기", allow: "묻지 않음" }[data.files] + ". " : ""}`
-    + (data.files === "allow" && !f.kept && !f.blocked ? "횟수를 세지 않았습니다." : `첨부 ${fmt(f.kept)}번, 막음 ${fmt(f.blocked)}번.`);
+    + (data.files === "allow" && !attached && !f.blocked ? "횟수를 세지 않았습니다."
+      : `가려서 첨부 ${fmt(f.masked)}번, 원본 첨부 ${fmt(f.kept)}번, 검사하지 못한 파일 첨부 ${fmt(f.unread)}번, 첨부 차단 ${fmt(f.blocked)}번.`);
   $("sites").replaceChildren(...(data.sites.length
     ? data.sites.map((s) => row([[s.name || "(알 수 없음)"], [fmt(s.count), "num"]]))
     : [row([["없음"], ["0", "num"]])]));

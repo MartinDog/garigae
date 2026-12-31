@@ -2,7 +2,8 @@
 // 관리자가 정한 값은 우선순위대로 셋이다.
 //   1. 브라우저 정책(chrome.storage.managed)
 //   2. 관리 서버에서 받은 정책(종류별 처리 방법, 첨부 파일, 금칙어. background.js가 받아 policy에 넣어 둔다)
-//   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정과 보고 주소. deployed에 넣어 둔다)
+//      서버가 꺼져 있어도 마지막으로 받은 정책을 계속 쓴다. 한 번도 받지 못했으면 설치 파일에 들어 있던 정책을 쓴다.
+//   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정, 보고 주소, 내려받을 때의 정책. deployed에 넣어 둔다)
 (function (root) {
   "use strict";
   const { LABELS } = root.garigae;
@@ -65,8 +66,11 @@
       return typeof value === "string" ? value : "";
     };
     const reportUrl = text("reportUrl");
+    const from = policyUrl(reportUrl);
+    const bundled = isObject(deployed) && deployed.reportUrl === reportUrl && isObject(deployed.policy) ? deployed.policy : {};
     // 보고 주소를 바꾸면 예전 서버의 정책은 쓰지 않는다.
-    const server = isObject(policy) && policy.from === policyUrl(reportUrl) ? policy : {};
+    const server = isObject(policy) && policy.from === from ? policy : from ? bundled : {};
+    const policyVersion = typeof server.version === "string" ? server.version : "";
     const ruled = toActions(managed) || toActions(server);
     const ruledFiles = toFiles(managed) || toFiles(server);
     const companyWords = toWords(managed.words || server.words);
@@ -78,6 +82,8 @@
       companyWords: companyWords.length,
       account: text("account"),
       reportUrl,
+      // 지금 쓰는 서버 정책의 번호. 번호를 주는 서버는 보고를 받았는지도 답해 준다.
+      policyVersion,
       // 관리자가 정해서 사용자가 바꿀 수 없는 항목
       managed: [...(ruled ? ["actions"] : []), ...(ruledFiles ? ["files"] : []), ...["account", "reportUrl"].filter((key) => key in fixed)],
     };
