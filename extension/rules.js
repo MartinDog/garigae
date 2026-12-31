@@ -50,6 +50,7 @@
     if (!/^[\x21-\x7e]+$/.test(value) || /[()[\]{}<>]/.test(value) || /^[$%]/.test(value)) return false;
     if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(value)) return false; // os.environ, config.password
     if (/^[/~.]|:\//.test(value)) return false; // 경로와 주소
+    if (/^0x[0-9a-f]+$/i.test(value)) return false; // 코드의 16진수
     // 글자, 숫자, 기호 가운데 둘 이상이 섞여 있어야 한다. my-app-secret 같은 이름은 글자뿐인 것으로 본다.
     const kinds = [/[A-Za-z]/, /[0-9]/, /[^A-Za-z0-9_.-]/].filter((kind) => kind.test(value)).length;
     return kinds >= 2;
@@ -61,7 +62,7 @@
   const NOT_NAME_START =
     "이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split(" ");
   const NOT_NAME = new Set(
-    "이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간".split(" ")
+    "이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간 장난아 진짜아 정말아 전혀아 이건아 추기경 주인공 주인장 조부모 조물주 원작자 주지사".split(" ")
   );
   const NOT_CITY = "다시 즉시 혹시 역시 잠시 동시 표시 임시 일시 정시 당시 반드시 무시 제시 공시 요구 연구 친구 누구 가구 기구 도구 입구 출구 청구 복구 욕구 야구 축구 농구".split(" ");
   // 표에서 이름과 주소가 들어 있는 칸의 제목
@@ -75,7 +76,12 @@
 
   // "구매팀 과장", "이번달 고객"의 앞부분은 이름이 아니다.
   const validName = (value) =>
-    !(NOT_NAME.has(value) || NOT_NAME_START.some((w) => value.startsWith(w)) || /[팀점들달팅님부급별의는를에적]$/.test(value));
+    !(
+      NOT_NAME.has(value) ||
+      NOT_NAME_START.some((w) => value.startsWith(w)) ||
+      /(?:감독|배우|작가|피디|선생|교수|박사|목사|검사|형사|사장|병장|실장|여사|장군)$/.test(value) || // "홍감독님"은 성에 직함을 붙인 말이다.
+      /[팀점들달팅님부급별의는를에적날]$/.test(value) // "추운날씨"
+    );
   const validAddress = (value) => !NOT_CITY.some((w) => value.startsWith(w + " ")); // "다시 위로 3"
   const addressKey = (value) => value.replace(/[ ,]/g, "");
 
@@ -128,8 +134,10 @@
       for (const sign of "\t|,") {
         if (!line.includes(sign)) continue;
         const row = cellsOf(line, sign);
-        row.forEach(([a, b], i) => {
-          const title = trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase();
+        const titles = row.map(([a, b]) => trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase());
+        // 들여 쓴 줄이나 "address, key = row"는 CSV의 제목이 아니라 코드다.
+        if (sign === "," && (/^[ \t]/.test(line) || titles.some((title) => title.includes("=")))) continue;
+        titles.forEach((title, i) => {
           if (NAME_HEADS.has(title)) heads.push([i, "NAME"]);
           else if (ADDRESS_HEADS.has(title)) heads.push([i, "ADDRESS"]);
           else if (PASSPORT_HEADS.has(title)) heads.push([i, "PASSPORT"]);
@@ -151,7 +159,8 @@
       label: "PRIVATE_KEY",
       // END가 없으면(잘린 로그) 안전하게 끝까지 가린다.
       pattern:
-        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+        // 표시 바로 뒤가 따옴표이면 키가 아니라 표시만 적은 코드다.
+        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=\s|\\|$)[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
     },
     {
       label: "JWT",
@@ -183,6 +192,8 @@
     {
       label: "URL_PASSWORD",
       pattern: /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@]{0,256}:(?<value>[^\s/]{1,512})@/dgi,
+      // 문서와 코드의 예시는 비밀번호가 아니다. user:pass@host, <password>, ${DB_PASSWORD}, %s
+      valid: (value) => !/^(?:pass|password|passwd|pwd|<[^<>]+>|\$?\{.+\}|\$[A-Za-z_][A-Za-z0-9_]*|%[sd])$/i.test(value),
     },
     {
       label: "PASSWORD", // DB_PASSWORD=..., "password": "...", 비밀번호: ...
@@ -206,7 +217,7 @@
     },
     {
       label: "RRN",
-      pattern: /(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])/g,
+      pattern: /(?<![0-9])(?<![0-9]\.)[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9]|\.[0-9])/g, // 소수의 일부는 뺀다.
       valid: validRrn,
       key: digits,
     },
@@ -220,7 +231,7 @@
     {
       label: "CARD",
       pattern:
-        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])/g,
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z]|\.[0-9])/g,
       valid: validCard,
       key: digits,
     },
@@ -416,6 +427,7 @@
       this.names = new Map();
       this.originals = new Map(); // 표시(EMAIL_1) → 처음 본 원래 값
       this.reserved = new Set();
+      this.next = new Map(); // 종류별로 다음에 쓸 번호. 값이 많아도 1번부터 다시 세지 않는다.
       this.rank = undefined; // 겹칠 때 남길 쪽을 정하는 함수. find의 rank.
     }
 
@@ -427,8 +439,9 @@
     nameOf(finding) {
       const key = `${finding.label}\u0000${finding.key}`;
       if (!this.names.has(key)) {
-        let n = 1;
+        let n = this.next.get(finding.label) || 1;
         while (this.reserved.has(`<${finding.label}_${n}>`)) n += 1;
+        this.next.set(finding.label, n + 1);
         this.names.set(key, `<${finding.label}_${n}>`);
         this.reserved.add(this.names.get(key));
         this.originals.set(this.names.get(key).slice(1, -1), finding.value);

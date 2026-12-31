@@ -28,6 +28,7 @@ TOKENS = {
     "PEM": PEM,
     "PEM_ESCAPED": PEM.replace("\n", "\\n"),
     "PEM_CUT": PEM[:40],
+    "PEM_NAMES": 'START = b"{}"\nEND = b"{}"'.format(*PEM.split("\n")[::2]),
     "OPENAI": "sk-" + "proj-" + "a1B2c3D4" * 6,
     "ANTHROPIC": "sk-" + "ant-api03-" + "a1B2c3D4" * 6,
     "GOOGLE": "AI" + "za" + "SyA1b2C3d" + "4E5f6G7h8" * 2 + "I9j0K1l2",
@@ -89,6 +90,22 @@ class Mask(unittest.TestCase):
         for chunk in ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자"]:
             mask(chunk * (300_000 // len(chunk)))
         self.assertLess(time.monotonic() - start, 20)
+
+    def test_many_different_values_are_fast(self):
+        import time
+
+        text = "\n".join(f"010-{i // 10000:04d}-{i % 10000:04d}" for i in range(30_000))
+        start = time.monotonic()
+        masked = mask(text)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(masked.split("\n")[-1], "<PHONE_30000>")
+
+    def test_ordinary_business_text_is_left_alone(self):
+        # 잘못 찾는 비율을 재는 글(scripts/measure.py). 여기서 무엇이든 찾으면 규칙이 나빠진 것이다.
+        text = (Path(__file__).parent / "ordinary.txt").read_text("utf-8")
+        lines = [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        self.assertGreaterEqual(len(lines), 150)
+        self.assertEqual([line for line in lines if mask(line) != line], [])
 
 
 class Cli(unittest.TestCase):

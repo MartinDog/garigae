@@ -266,6 +266,20 @@ const tests = {
     assert.deepStrictEqual((await state()).sent, [masked]);
   },
 
+  async "줄이 많은 글도 금방 가려서 붙여넣는다"(kind) {
+    // 크로미움은 줄이 많은 글을 textarea에 넣을 때 몹시 느려진다. 2,000줄이 3초 안에 들어가야 한다.
+    const { page, state } = await open(kind);
+    const text = Array.from({ length: 2000 }, (_, i) => (i % 500 === 499 ? `연락처 010-1234-${5000 + i}` : `메모 ${i}`)).join("\n");
+    await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+    await page.keyboard.press("Control+V");
+    await page.waitForFunction(() => window.getText().includes("<PHONE_4>") && window.getText().includes("메모 1998"), null, { timeout: 3000 });
+    const lines = (await state()).text.split("\n");
+    assert.deepStrictEqual([lines.length, lines[0], lines[499], lines[1999]], [2000, "메모 0", "연락처 <PHONE_1>", "연락처 <PHONE_4>"]);
+    await page.keyboard.press("Enter");
+    const sent = (await state()).sent;
+    assert.ok(sent.length === 1 && sent[0].includes("<PHONE_4>") && !sent[0].includes("010-1234"), sent[0] && sent[0].slice(0, 80));
+  },
+
   async "여러 줄에 걸친 개인키도 가린다"(kind) {
     const { page, state } = await open(kind);
     await page.keyboard.type("키: ");
@@ -755,6 +769,55 @@ const tests = {
     assert.deepStrictEqual((await state()).sent.slice(1), ["<PHONE_2>"]);
   },
 };
+
+// MEASURE=1 node run.mjs textarea,prosemirror: 시험하지 않고, 붙여넣은 글이 입력창에 들어갈 때까지의 시간을 잰다.
+// 민감정보가 없는 글과 스무 줄에 한 줄꼴로 있는 글을 견준다. 결과는 docs/measure.md에 적어 둔다.
+if (process.env.MEASURE) {
+  const lines = fs.readFileSync(path.resolve(here, "../../../tests/ordinary.txt"), "utf8")
+    .split("\n").filter((line) => line.trim() && !line.startsWith("#"));
+  await configure({ actions: {}, files: "warn", words: [], account: "", reportUrl: "" });
+  for (const kind of KINDS) {
+    for (const size of [1_000, 10_000, 100_000]) {
+      const times = [];
+      for (const personal of [false, true]) {
+        let text = "";
+        for (let i = 0; text.length < size; i += 1) text += (personal && i % 20 === 19 ? "연락처는 010-1234-5678입니다." : lines[i % lines.length]) + "\n";
+        text = text.slice(0, size - 2) + "끝.";
+        const { page } = await open(kind);
+        await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+        const started = Date.now();
+        await page.keyboard.press("Control+V");
+        await page.waitForFunction((mark) => window.getText().includes("끝.") && window.getText().includes(mark),
+          personal ? "<PHONE_1>" : "끝.", { timeout: 120000, polling: 5 });
+        times.push(Date.now() - started);
+        await page.close();
+      }
+      console.log(`${kind} ${size.toLocaleString().padStart(7)}자  없는 글 ${String(times[0]).padStart(6)}ms  있는 글 ${String(times[1]).padStart(6)}ms`);
+    }
+  }
+  // 입력창에 이미 있는 글을 보낼 때. 가리지 않도록 정해 붙여넣은 뒤, 가리도록 바꾸고 Enter를 누른다.
+  for (const kind of KINDS) {
+    for (const count of [10, 50, 150]) {
+      await configure({ actions: { PHONE: "allow" } });
+      const { page } = await open(kind);
+      const text = Array.from({ length: count }, (_, i) => `${lines[i % lines.length]} 010-1234-${String(1000 + i)}`).join("\n");
+      await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+      await page.keyboard.press("Control+V");
+      await page.waitForFunction(() => window.getText().includes("010-1234-1000"));
+      await configure({ actions: {} });
+      await page.waitForTimeout(300);
+      const started = Date.now();
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => window.sent.length, null, { timeout: 120000, polling: 5 });
+      const sent = await page.evaluate(() => window.sent[0]);
+      console.log(`${kind} 보낼 때 ${String(count).padStart(3)}건  ${String(Date.now() - started).padStart(6)}ms  ${/010-1234/.test(sent) ? "가리지 못함" : "모두 가림"}`);
+      await page.close();
+    }
+  }
+  await context.close();
+  server.close();
+  process.exit(0);
+}
 
 let failed = 0;
 for (const kind of KINDS) {

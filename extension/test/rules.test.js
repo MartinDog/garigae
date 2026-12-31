@@ -17,6 +17,7 @@ const TOKENS = {
   PEM,
   PEM_ESCAPED: PEM.replaceAll("\n", "\\n"),
   PEM_CUT: PEM.slice(0, 40),
+  PEM_NAMES: `START = b"${PEM.split("\n")[0]}"\nEND = b"${PEM.split("\n")[2]}"`,
   OPENAI: "sk-" + "proj-" + "a1B2c3D4".repeat(6),
   ANTHROPIC: "sk-" + "ant-api03-" + "a1B2c3D4".repeat(6),
   GOOGLE: "AI" + "za" + "SyA1b2C3d" + "4E5f6G7h8".repeat(2) + "I9j0K1l2",
@@ -134,6 +135,22 @@ test("겹치면 엄하게 다루는 종류를 남긴다", () => {
   // 같은 정도로 다루면 원래 순서대로 고른다.
   m.rank = () => 1;
   assert.deepStrictEqual(m.find(text).map((f) => f.label), ["EMAIL"]);
+});
+
+test("서로 다른 값이 많아도 빠르게 처리한다", () => {
+  const text = Array.from({ length: 30000 }, (_, i) => `010-${String(Math.floor(i / 10000)).padStart(4, "0")}-${String(i % 10000).padStart(4, "0")}`).join("\n");
+  const start = Date.now();
+  const masked = new Masker().mask(text);
+  assert.ok(Date.now() - start < 10000);
+  assert.strictEqual(masked.split("\n").at(-1), "<PHONE_30000>");
+});
+
+test("평범한 업무 글은 건드리지 않는다", () => {
+  // 잘못 찾는 비율을 재는 글(scripts/measure.py). 여기서 무엇이든 찾으면 규칙이 나빠진 것이다.
+  const lines = fs.readFileSync(path.join(__dirname, "../../tests/ordinary.txt"), "utf8")
+    .split("\n").filter((line) => line.trim() && !line.startsWith("#"));
+  assert.ok(lines.length >= 150);
+  assert.deepStrictEqual(lines.filter((line) => new Masker().mask(line) !== line), []);
 });
 
 test("큰 입력도 빠르게 처리한다", () => {

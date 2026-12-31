@@ -168,7 +168,24 @@
   // ── 입력창 고치기 ────────────────────────────────────────────
 
   // 사람이 입력한 것처럼 넣어야 사이트의 편집기가 바뀐 내용을 자기 상태에 반영한다.
-  const insert = (el, text) => el.ownerDocument.execCommand("insertText", false, text);
+  const insert = (el, text) => {
+    // 크로미움은 줄이 많은 글을 이 방법으로 넣으면 줄 수의 제곱만큼 느려진다(2,500줄에 2~4초).
+    // 줄이 많으면 한 번에 넣는다. 사이트의 편집기가 붙여넣기를 직접 처리하지 않을 때만 여기로 온다.
+    const lines = text.split("\n");
+    if (lines.length > MANY_LINES) {
+      if (el.matches("textarea")) {
+        // 값을 바로 바꾸고 사이트에 알린다. 이렇게 넣은 글은 실행 취소(Ctrl+Z)로 되돌릴 수 없다.
+        el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
+        return;
+      }
+      const escape = (line) =>
+        line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/^ | (?= )/g, "&nbsp;");
+      if (el.ownerDocument.execCommand("insertHTML", false, lines.map(escape).join("<br>"))) return;
+    }
+    el.ownerDocument.execCommand("insertText", false, text);
+  };
+  const MANY_LINES = 300;
 
   const focused = (el) => el.getRootNode().activeElement === el;
 

@@ -65,6 +65,8 @@ def _secret_like(value: str) -> bool:
         return False  # os.environ, config.password
     if value[0] in "/~." or ":/" in value:
         return False  # 경로와 주소
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", value):
+        return False  # 코드의 16진수
     # 글자, 숫자, 기호 가운데 둘 이상이 섞여 있어야 한다. my-app-secret 같은 이름은 글자뿐인 것으로 본다.
     kinds = sum(1 for kind in (r"[A-Za-z]", r"[0-9]", r"[^A-Za-z0-9_.-]") if re.search(kind, value))
     return kinds >= 2
@@ -73,6 +75,14 @@ def _secret_like(value: str) -> bool:
 def _valid_password(value: str) -> bool:
     # 비밀번호는 숫자만으로 된 것도 흔하다.
     return _secret_like(value) or bool(re.fullmatch(r"[0-9]{6,}", value))
+
+
+_EXAMPLE = re.compile(r"pass|password|passwd|pwd|<[^<>]+>|\$?\{.+\}|\$[A-Za-z_][A-Za-z0-9_]*|%[sd]", re.IGNORECASE)
+
+
+def _valid_url_password(value: str) -> bool:
+    # 문서와 코드의 예시는 비밀번호가 아니다. user:pass@host, <password>, ${DB_PASSWORD}, %s
+    return not _EXAMPLE.fullmatch(value)
 
 
 def _valid_api_key(value: str) -> bool:
@@ -89,7 +99,9 @@ _ACCOUNT_NUMBER = r"[0-9]{2,6}(?:-[0-9]{1,8}){1,4}"
 
 # 이름처럼 보이지만 이름이 아닌 말. 앞의 것은 이 말로 시작하면, 뒤의 것은 똑같으면 뺀다.
 _NOT_NAME_START = tuple("이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split())
-_NOT_NAME = frozenset("이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간".split())
+_NOT_NAME = frozenset("이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간 장난아 진짜아 정말아 전혀아 이건아 추기경 주인공 주인장 조부모 조물주 원작자 주지사".split())
+# "홍감독님", "김사장님"은 성에 직함을 붙인 말이다.
+_NOT_NAME_END = tuple("감독 배우 작가 피디 선생 교수 박사 목사 검사 형사 사장 병장 실장 여사 장군".split())
 _NOT_CITY = tuple(word + " " for word in "다시 즉시 혹시 역시 잠시 동시 표시 임시 일시 정시 당시 반드시 무시 제시 공시 요구 연구 친구 누구 가구 기구 도구 입구 출구 청구 복구 욕구 야구 축구 농구".split())
 
 # 표에서 이름과 주소가 들어 있는 칸의 제목
@@ -102,7 +114,8 @@ _NAME_CELL = re.compile(r"[가-힣]{2,5}|[가-힣] [가-힣]{1,3}|[A-Za-z][A-Za-
 
 def _valid_name(value: str) -> bool:
     # "구매팀 과장", "이번달 고객"의 앞부분은 이름이 아니다.
-    return not (value in _NOT_NAME or value.startswith(_NOT_NAME_START) or value[-1] in "팀점들달팅님부급별의는를에적")
+    return not (value in _NOT_NAME or value.startswith(_NOT_NAME_START) or value.endswith(_NOT_NAME_END)
+                or value[-1] in "팀점들달팅님부급별의는를에적날")
 
 
 def _valid_address(value: str) -> bool:
@@ -156,6 +169,8 @@ def table_values(text: str) -> Iterator[Tuple[str, int, int]]:
                 continue
             cells = _cells(line, sign)
             titles = [line[a:b].strip(' "\r').replace(" ", "").lower() for a, b in cells]
+            if sign == "," and (line[:1] in " \t" or any("=" in t for t in titles)):
+                continue  # 들여 쓴 줄이나 "address, key = row"는 CSV의 제목이 아니라 코드다.
             heads = {i: "NAME" if t in _NAME_HEADS else "ADDRESS" if t in _ADDRESS_HEADS else "PASSPORT"
                      for i, t in enumerate(titles)
                      if t in _NAME_HEADS or t in _ADDRESS_HEADS or t in _PASSPORT_HEADS}
@@ -179,7 +194,8 @@ RULES = [
     Rule(
         "PRIVATE_KEY",
         re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?"
+            # 표시 바로 뒤가 따옴표이면 키가 아니라 표시만 적은 코드다.
+            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=\s|\\|\Z).*?"
             r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)",
             re.DOTALL,
         ),
@@ -230,6 +246,7 @@ RULES = [
             r"[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{0,256}:(?P<value>[^\s/]{1,512})@",
             re.IGNORECASE,
         ),
+        valid=_valid_url_password,
     ),
     # DB_PASSWORD=..., "password": "...", 비밀번호: ...
     Rule(
@@ -262,7 +279,7 @@ RULES = [
     ),
     Rule(
         "RRN",
-        re.compile(r"(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])"),
+        re.compile(r"(?<![0-9])(?<![0-9]\.)[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9]|\.[0-9])"),  # 소수의 일부는 뺀다.
         valid=_valid_rrn,
         key=_digits,
     ),
@@ -282,7 +299,7 @@ RULES = [
             r"(?<![0-9A-Za-z])(?<![0-9]\.)(?:"
             r"[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}"
             r"|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5}"
-            r")(?![0-9A-Za-z])"
+            r")(?![0-9A-Za-z]|\.[0-9])"
         ),
         valid=_valid_card,
         key=_digits,

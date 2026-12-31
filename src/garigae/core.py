@@ -72,6 +72,7 @@ class Masker:
         self.counts: Dict[str, int] = {}
         self._names: Dict[Tuple[str, str], str] = {}
         self._reserved: Set[str] = set()
+        self._next: Dict[str, int] = {}  # 종류별로 다음에 쓸 번호. 값이 많아도 1번부터 다시 세지 않는다.
 
     @property
     def total(self) -> int:
@@ -98,9 +99,10 @@ class Masker:
     def _name(self, f: Finding) -> str:
         key = (f.label, f.key)
         if key not in self._names:
-            n = 1
+            n = self._next.get(f.label, 1)
             while f"<{f.label}_{n}>" in self._reserved:
                 n += 1
+            self._next[f.label] = n + 1
             self._names[key] = f"<{f.label}_{n}>"
             self._reserved.add(self._names[key])
         return self._names[key]

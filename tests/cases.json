@@ -141,7 +141,21 @@
     "passwd:x:1000:1000:user:/home/user:/bin/bash",
     "pwd=/home/user/project1",
     "secret_name: my-app-secret",
-    "token-endpoint: https://auth.example.com/oauth2/token"
+    "token-endpoint: https://auth.example.com/oauth2/token",
+    "영화가 몰입도가 장난아님",
+    "역시 홍감독님 영화",
+    "김사장님께 보고드렸습니다",
+    "추기경님 말씀",
+    "            \"address\",\n            \"article\",\n            \"aside\",",
+    "address, key = ident\nc = Client(address, authkey)",
+    "x = [56.2006134779419, 0.1204014788936]",
+    "total = 3002399751580331.0",
+    "password = 0x0000",
+    "https://user:pass@host:8080/path",
+    "socks5h://<username>:<password>@proxy-host",
+    "postgres://${DB_USER}:${DB_PASSWORD}@db/app",
+    "mysql://%s:%s@%s/db",
+    "{PEM_NAMES}"
   ],
   "words": [
     [["프로젝트 가온"], "이번 프로젝트 가온은 비밀", "이번 <WORD_1>은 비밀"],
