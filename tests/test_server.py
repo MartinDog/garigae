@@ -4,7 +4,9 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
+import ssl
 import sys
 import tempfile
 import threading
@@ -12,6 +14,7 @@ import time
 import unittest
 from unittest import mock
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -19,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from garigae import backup, cli, server  # noqa: E402
+from garigae import backup, cli, server, tls  # noqa: E402
 
 REPORT = {
     "account": "kim",
@@ -772,6 +775,111 @@ class Users(Http):
         self.assertIn(("admin", "settings", "내역: 90일 → 30일, 접속 기록과 집계: 1095일 → 730일, 백업: 7개 → 14개"), self.log())
         for bad in ({"auditDays": 364}, {"auditDays": "730"}, {"keepDays": -1}, {"backupKeep": 91}, {"keepDays": True}):
             self.assertEqual(self.request("/api/retention", json_body=dict(body, **bad))[0], 400, bad)
+
+
+def tool():
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        return shutil.which("openssl")
+    return True
+
+
+@unittest.skipUnless(tool(), "cryptography나 openssl이 필요하다")
+class Https(Http):
+    def setUp(self):
+        self.certs = tempfile.TemporaryDirectory()
+        self.addCleanup(self.certs.cleanup)
+        self.made = tls.make(Path(self.certs.name), "garigae.example")
+        self.cert = Path(self.certs.name) / tls.CERT
+        super().setUp()
+
+    def listen(self):
+        self.app.scheme, self.app.own_cert = "https", self.cert
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.cert.with_name(tls.KEY))
+        with mock.patch.object(server, "Server", lambda app, f=server.Server: f(app, context=context)):
+            super().listen()
+        self.plain, self.base = self.base, self.base.replace("http://", "https://")
+
+    def request(self, path, data=None, json_body=None, cookie=True, follow=False):
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        trusting = ssl.create_default_context(cafile=str(self.cert))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                             urllib.request.HTTPSHandler(context=trusting), Stay())
+        with mock.patch.object(sys.modules[__name__], "OPENER", opener):
+            return super().request(path, data, json_body, cookie)
+
+    def test_works_when_the_certificate_is_trusted(self):
+        self.assertEqual(self.report(), 204)
+        self.login()
+        self.assertEqual(self.data()["totals"]["findings"], 2)
+        headers = self.request("/api/login", json_body={"user": "admin", "password": PASSWORD})[1]
+        self.assertIn("Secure", headers["Set-Cookie"])
+        about = json.loads(self.request("/api/admin")[2])["https"]
+        self.assertTrue(about["on"])
+        self.assertEqual(about["sha256"], tls.prints(self.cert)["sha256"])
+        self.assertIn("127.0.0.1", self.made["names"])
+        self.assertIn("garigae.example", self.made["names"])
+
+    def test_plain_requests_only_get_the_certificate(self):
+        status, _, body = self.request(self.plain + "/start")
+        self.assertEqual(status, 200)
+        self.assertIn(tls.prints(self.cert)["sha1"], body.decode("utf-8"))
+        self.assertNotIn("{{", body.decode("utf-8"))
+        self.assertNotIn(self.app.settings["report_key"], body.decode("utf-8"))
+        self.assertEqual(self.request(self.plain + "/garigae.crt")[2], self.cert.read_bytes())
+        for path in ("/", "/login", "/api/data", "/tls.key", self.app.report_url[len(self.base):]):
+            status, headers, body = self.request(self.plain + path)
+            self.assertEqual((status, body), (308, b""), path)
+            self.assertEqual(headers["Location"], self.base + path)
+        # 예전에 넣은 확장의 보고는 저장하지 않고 HTTPS로 다시 보내게 한다.
+        key = "/report/" + self.app.settings["report_key"]
+        self.assertEqual(self.request(self.plain + key, json.dumps(REPORT).encode())[0], 308)
+        self.assertEqual(self.request(self.plain + "/api/login", json_body={"user": "admin", "password": PASSWORD})[0], 308)
+        self.assertEqual(self.store.rows(0, {}), [])
+
+    def test_join_address_keeps_the_key_out_of_plain_requests(self):
+        url = urllib.parse.urlsplit(self.app.join_url)
+        self.assertEqual((url.scheme, url.path, url.fragment), ("http", "/start", self.app.settings["report_key"]))
+        self.assertTrue(self.app.report_url.startswith("https://"))
+
+    def test_slow_or_broken_clients_do_not_block_others(self):
+        import socket
+        port = int(self.base.rsplit(":", 1)[1])
+        quiet = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(quiet.close)
+        with socket.create_connection(("127.0.0.1", port)) as broken:
+            broken.sendall(b"\x16\x03\x01garbage")
+        self.assertEqual(self.request("/check")[0], 204)
+
+    def test_openssl_makes_the_same_kind(self):
+        program = shutil.which("openssl")
+        if not program:
+            self.skipTest("openssl이 없다")
+        cert, key = tls._with_openssl(program, ["localhost"], ["127.0.0.1"])
+        for name, data in ((tls.CERT, cert), (tls.KEY, key)):
+            (self.directory / name).write_bytes(data)
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(self.directory / tls.CERT, self.directory / tls.KEY)
+
+    def test_key_is_private(self):
+        if os.name == "posix":
+            self.assertEqual(self.cert.with_name(tls.KEY).stat().st_mode & 0o777, 0o600)
+
+    def test_bad_host(self):
+        for host in ("a b", "x,IP:1.2.3.4", "한글", "a\nb"):
+            self.assertRaises(ValueError, tls.names, host)
+
+    def test_trust_commands(self):
+        calls = []
+        run = lambda cmd, **kw: calls.append(cmd) or mock.Mock(returncode=0)  # noqa: E731
+        self.assertTrue(tls.trust(self.cert, "win32", run))
+        self.assertTrue(tls.trust(self.cert, "darwin", run))
+        self.assertFalse(tls.trust(self.cert, "linux", run))
+        self.assertEqual(calls[0], ["certutil", "-user", "-addstore", "Root", str(self.cert)])
+        self.assertEqual(calls[1][:2], ["security", "add-trusted-cert"])
 
 
 class Keeping(unittest.TestCase):

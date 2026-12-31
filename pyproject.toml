@@ -27,6 +27,10 @@ classifiers = [
     "Topic :: Text Processing :: Filters",
 ]
 
+[project.optional-dependencies]
+# garigae https on이 인증서를 만들 때 쓴다. 없으면 openssl 명령을 쓴다.
+https = ["cryptography"]
+
 [project.urls]
 Homepage = "https://github.com/MartinDog/garigae"
 Issues = "https://github.com/MartinDog/garigae/issues"

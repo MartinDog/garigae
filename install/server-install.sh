@@ -54,6 +54,8 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade "$SOURCE" \
   || fail "garigae를 설치하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 실행하세요."
+# HTTPS 인증서를 만들 때 쓴다. 없으면 macOS의 openssl을 쓰므로 실패해도 계속한다.
+"$VENV/bin/python" -m pip install --quiet --disable-pip-version-check cryptography || true
 echo "garigae $("$VENV/bin/python" -m garigae --version) 을(를) $ROOT 에 설치했습니다."
 
 step 3 "서버 시작"

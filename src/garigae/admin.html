@@ -87,6 +87,12 @@
   </section>
 
   <section class="card" data-admin>
+    <h2>암호화 (HTTPS)</h2>
+    <p class="note" id="https-note"></p>
+    <table id="https" hidden><tbody></tbody></table>
+  </section>
+
+  <section class="card" data-admin>
     <h2>접속 기록</h2>
     <p class="note" id="audit-note"></p>
     <div class="line">
@@ -188,6 +194,19 @@ function render() {
     "폴더: ", el("code", {}, b.folder),
     ". 같은 디스크에만 두면 디스크가 고장 났을 때 함께 사라집니다. 서버 PC에서 garigae backup --to 폴더 로 다른 디스크를 정하세요.");
   if (b.error) say("retention-result", b.error, true);
+
+  const h = info.https;
+  $("https").hidden = !h.sha1;
+  $("https-note").classList.toggle("error", !h.on);
+  $("https-note").textContent = !h.on
+    ? "꺼져 있습니다. 같은 네트워크에서 비밀번호와 내역을 엿볼 수 있습니다. 서버 PC에서 garigae https on 을 실행하세요."
+    : h.sha1 ? "켜져 있습니다. 직원 PC에서 인증서를 등록할 때, 화면에 나온 지문이 아래와 같은지 확인하세요."
+      : "켜져 있습니다. 직접 준비한 인증서를 쓰고 있습니다.";
+  if (h.sha1) {
+    $("https").tBodies[0].replaceChildren(...[["지문 (SHA-1)", h.sha1], ["지문 (SHA-256)", h.sha256],
+      ["끝나는 날", h.until || ""], ["쓸 수 있는 주소", (h.names || []).join(", ")]]
+      .map(([k, v]) => el("tr", {}, el("th", {}, k), el("td", {}, el("code", {}, v)))));
+  }
 
   $("audit-note").textContent = "로그인, 내역 조회와 내려받기, 정책과 권한 변경을 남깁니다. "
     + (info.auditOk ? "기록 검사: 이상 없음." : "기록 검사: 중간에 고쳐지거나 지워진 기록이 있습니다. 백업과 비교해 보세요.");

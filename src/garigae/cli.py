@@ -163,6 +163,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from . import backup
 
             return backup.main(argv[1:])
+        if argv[:1] == ["https"]:
+            from . import tls
+
+            return tls.main(argv[1:])
         if argv[:1] == ["autostart"]:
             from . import autostart
 

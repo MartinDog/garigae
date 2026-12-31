@@ -87,6 +87,9 @@ if (-not (Test-Path $VenvPython)) {
 }
 & $VenvPython -m pip install --quiet --disable-pip-version-check --upgrade $Source
 if ($LASTEXITCODE -ne 0) { Fail "garigae를 설치하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 실행하세요." }
+# HTTPS 인증서를 만들 때 쓴다. 없어도 나머지는 동작하므로 실패해도 계속한다.
+& $VenvPython -m pip install --quiet --disable-pip-version-check cryptography
+if ($LASTEXITCODE -ne 0) { Write-Host "cryptography를 설치하지 못했습니다. HTTPS를 켜기 전에 다시 설치해야 합니다." }
 $Version = & $VenvPython -m garigae --version
 Write-Host "garigae $Version 을(를) $Root 에 설치했습니다."
 

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, backup, config
+from . import __version__, backup, config, tls
 from .rules import LABELS, clean_words
 
 MAX_BODY = 64 * 1024
@@ -572,12 +572,13 @@ class App:
 
     def __init__(self, directory: Path, settings: dict, store: Store, port: int = 8787,
                  host: Optional[str] = None, keep_days: Optional[int] = None,
-                 scheme: str = "http", setup: bool = False):
+                 scheme: str = "http", setup: bool = False, own_cert: Optional[Path] = None):
         self.directory = directory
         self.settings = settings
         self.store = store
         self.port = port
         self.scheme = scheme
+        self.own_cert = own_cert  # 우리가 만든 인증서. 직원 PC가 먼저 믿게 해야 한다.
         # 명령어로 정한 값은 마법사에서 바꿀 수 없다.
         self.fixed_host = host
         self.fixed_keep_days = keep_days
@@ -735,6 +736,10 @@ class App:
     @property
     def join_url(self) -> str:
         """직원 PC에서 열 확장 설치 마법사의 주소."""
+        if self.own_cert:
+            # 인증서를 등록하기 전이라 http로 연다. # 뒤는 서버로 보내지 않으므로 보고 키가 새지 않는다.
+            url = self.url("/start#" + self.settings["report_key"], external=True)
+            return url.replace("https://", "http://", 1)
         return self.url("/join/" + self.settings["report_key"], external=True)
 
     @property
@@ -817,8 +822,47 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
     timeout = 10  # 느리게 보내 연결을 붙잡는 요청을 끊는다.
 
+    def setup(self) -> None:
+        # 한 포트로 HTTPS와 HTTP를 함께 받는다. TLS의 첫 바이트는 늘 0x16이다.
+        self.secure = False
+        context = self.server.context
+        if context:
+            self.request.settimeout(self.timeout)
+            if self.request.recv(1, socket.MSG_PEEK) == b"\x16":
+                self.request = context.wrap_socket(self.request, server_side=True)
+                self.secure = True
+        super().setup()
+
+    def finish(self) -> None:
+        super().finish()
+        if self.secure:  # wrap_socket은 원래 소켓을 떼어 내므로 여기서 닫아야 한다.
+            try:
+                self.request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.request.close()
+
     def log_message(self, format, *args):  # noqa: A002
         pass
+
+    def _plain(self) -> None:
+        """HTTPS를 켠 서버에 암호화하지 않고 온 요청. 인증서를 등록하는 화면만 보여 주고 나머지는 HTTPS로 보낸다."""
+        app = self.app
+        host = self.headers.get("Host", "")
+        if not HOST.match(host):
+            return self._send(400, b"bad request")
+        path = urlsplit(self.path).path
+        if self.command == "POST":
+            if self._body() is None:
+                return None
+        elif app.own_cert and path == "/start":
+            return self._page("cert.html", f"https://{host}", {"cert": tls.prints(app.own_cert)})
+        elif app.own_cert and path == "/garigae.crt":
+            return self._send(200, app.own_cert.read_bytes(), "application/x-x509-ca-cert",
+                              {"Content-Disposition": 'attachment; filename="garigae.crt"'})
+        # 예전에 넣은 확장도 인증서만 등록하면 계속 쓸 수 있다. 308은 보낸 방식과 본문을 그대로 다시 보내게 한다.
+        return self._send(308, headers={"Location": f"https://{host}{self.path}",
+                                        "Access-Control-Allow-Origin": "*"})
 
     @property
     def app(self) -> App:
@@ -845,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
     def _redirect(self, path: str) -> None:
         self._send(302, headers={"Location": path})
 
-    def _page(self, name: str) -> None:
+    def _page(self, name: str, connect: str = "", values: Optional[dict] = None) -> None:
         nonce = secrets.token_urlsafe(16)
         html = (PAGES / name).read_text("utf-8")
         # 현황판과 로그인은 theme, 마법사는 wizard, 인쇄할 문서는 paper를 쓴다.
@@ -853,11 +897,13 @@ class Handler(BaseHTTPRequestHandler):
             if "{{%s}}" % sheet in html:
                 html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
         html = html.replace("{{names}}", json.dumps(NAMES, ensure_ascii=False))
+        for key, value in (values or {}).items():
+            html = html.replace("{{%s}}" % key, json.dumps(value))
         html = html.replace("{{nonce}}", nonce)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
             "Content-Security-Policy":
                 f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                f"connect-src 'self' {connect}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         })
 
     def _token(self) -> str:
@@ -942,8 +988,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         app = self.app
+        if app.scheme == "https" and not self.secure:
+            return self._plain()
         url = urlsplit(self.path)
         query = parse_qs(url.query, keep_blank_values=True)
+
+        if url.path == "/check":  # 인증서 화면이 이 주소를 읽을 수 있으면 인증서를 믿는 것이다.
+            return self._send(204)
 
         if url.path == "/setup":
             return self._page("setup.html") if app.setup_token else self._redirect("/")
@@ -1054,9 +1105,17 @@ class Handler(BaseHTTPRequestHandler):
                 users=[{"name": name, "role": user.get("role")} for name, user in sorted(app.users.items())],
                 roles=ROLES, events=EVENTS, auditDays=app.audit_days, auditOk=app.store.audit_ok(),
                 keepDays=app.keep_days, keepDaysFixed=app.fixed_keep_days is not None,
-                backup=self._backups(),
+                backup=self._backups(), https=self._https(),
             )
         return data
+
+    def _https(self) -> dict:
+        app = self.app
+        if not app.own_cert:
+            return {"on": app.scheme == "https"}
+        saved = app.settings.get("https")
+        saved = saved if isinstance(saved, dict) else {}
+        return dict(tls.prints(app.own_cert), on=True, until=saved.get("until"), names=saved.get("names"))
 
     def _backups(self) -> dict:
         app = self.app
@@ -1145,6 +1204,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         app = self.app
+        if app.scheme == "https" and not self.secure:
+            return self._plain()
         path = urlsplit(self.path).path
         if path == "/api/login":
             return self._login()
@@ -1341,10 +1402,17 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, app: App, host: Optional[str] = None, port: Optional[int] = None):
+    def __init__(self, app: App, host: Optional[str] = None, port: Optional[int] = None,
+                 context: Optional[ssl.SSLContext] = None):
+        self.context = context
         super().__init__((host or app.host, app.port if port is None else port), Handler)
         self.app = app
         app.port = self.server_address[1]
+
+    def handle_error(self, request, client_address) -> None:
+        # 접속을 끊거나 인증서를 믿지 않는 PC가 있을 때마다 화면에 오류를 늘어놓지 않는다.
+        if not isinstance(sys.exc_info()[1], OSError):
+            super().handle_error(request, client_address)
 
 
 def _announce(app: App) -> None:
@@ -1361,21 +1429,18 @@ def _announce(app: App) -> None:
 
 
 def _listen(app: App, cert: Optional[str], key: Optional[str]) -> Server:
+    context = None
+    if cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key)
     try:
-        server = Server(app)
+        return Server(app, context=context)
     except OSError as e:
         raise OSError(
             f"{app.host}:{app.port}에서 서버를 열지 못했습니다. "
             f"다른 프로그램이 이 포트를 쓰고 있으면 --port로 바꾸세요. ({e})"
         ) from e
-    if cert:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        # 악수는 요청마다 따로 하게 해서, 느린 접속 하나가 다른 접속을 막지 않게 한다.
-        server.socket = context.wrap_socket(
-            server.socket, server_side=True, do_handshake_on_connect=False
-        )
-    return server
 
 
 def main(argv: List[str]) -> int:
@@ -1395,7 +1460,7 @@ def main(argv: List[str]) -> int:
                    help="받을 주소를 직접 정함. 정하면 마법사에서 바꿀 수 없음 (예: 0.0.0.0)")
     p.add_argument("--keep-days", type=int, default=None, metavar="N",
                    help="내역을 보관할 일수를 직접 정함. 0이면 지우지 않음")
-    p.add_argument("--cert", metavar="FILE", help="HTTPS 인증서 (PEM)")
+    p.add_argument("--cert", metavar="FILE", help="직접 준비한 HTTPS 인증서 (PEM). 없으면 garigae https on으로 만듦")
     p.add_argument("--key", metavar="FILE", help="HTTPS 개인키 (PEM)")
     args = p.parse_args(argv)
     if bool(args.cert) != bool(args.key):
@@ -1424,8 +1489,12 @@ def main(argv: List[str]) -> int:
         return 0 if args.setup else 1
     settings = load_settings(directory)
     store = Store(directory / "reports.db")
+    own_cert = None
+    if not args.cert and isinstance(settings.get("https"), dict):  # garigae https on으로 켰다.
+        own_cert = directory / tls.CERT
+        args.cert, args.key = str(own_cert), str(directory / tls.KEY)
     app = App(directory, settings, store, port=args.port, host=args.host, keep_days=args.keep_days,
-              scheme="https" if args.cert else "http", setup=args.setup)
+              scheme="https" if args.cert else "http", setup=args.setup, own_cert=own_cert)
     try:
         server = _listen(app, args.cert, args.key)
     except OSError:
