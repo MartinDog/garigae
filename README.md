@@ -1,14 +1,28 @@
-# garigae (가리개)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo.svg" width="440" alt="garigae (가리개)">
+  </picture>
+</h1>
 
-**ChatGPT 같은 AI에 글을 보내기 전에, 고객 이름이나 전화번호 같은 개인정보를 저절로 가려 주는 무료 프로그램입니다.**
+<p align="center">
+  <strong>ChatGPT 같은 AI에 글을 보내기 전에, 고객 이름이나 전화번호 같은 개인정보를 저절로 가려 주는 무료 프로그램입니다.</strong><br>
+  보안 담당자가 없는 작은 회사도 AI를 안심하고 쓰게 하려고 만들었습니다.
+</p>
 
-보안 담당자가 없는 작은 회사도 AI를 안심하고 쓰게 하려고 만들었습니다. 혼자서도 쓸 수 있고, 회사 전체에 적용할 수도 있습니다.
+<p align="center">
+  <a href="https://martindog.github.io/garigae/"><strong>설치 없이 써 보기</strong></a> ·
+  <a href="#혼자-쓰기">혼자 쓰기</a> ·
+  <a href="#회사에서-쓰기">회사에서 쓰기</a> ·
+  <a href="#자주-묻는-질문">자주 묻는 질문</a> ·
+  <a href="ReadMeForDev.md">개발자 안내</a>
+</p>
 
 ![왼쪽은 내가 쓴 글, 오른쪽은 이름과 전화번호가 가려져 AI가 받는 글](docs/try.png)
 
-### [설치 없이 바로 써 보기](https://martindog.github.io/garigae/)
-
-글을 붙여넣으면 어떻게 가려지는지 바로 보입니다. 적은 글은 내 컴퓨터 밖으로 나가지 않습니다.
+| 무료 | 내 PC 안에서 | 회사 전체에도 |
+|---|---|---|
+| 가입도 결제도 없습니다. 누구나 고쳐 쓸 수 있는 오픈소스입니다. | 검사는 모두 내 컴퓨터에서 합니다. 만든 사람에게 가는 정보가 없습니다. | 사무실 PC 한 대로 규칙을 정하고 현황을 봅니다. |
 
 ## 왜 필요한가요?
 
