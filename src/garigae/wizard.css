@@ -14,8 +14,7 @@
   .banner { display: flex; gap: 16px; align-items: center; padding: 12px 20px; background: #fff; border-bottom: 1px solid #b4b4b4; }
   .banner h2 { margin: 0; font-size: 14px; font-weight: 700; }
   .banner p { margin: 2px 0 0 12px; color: #444; }
-  .banner .logo { margin-left: auto; flex: none; width: 36px; height: 36px; background: #2b2b2b; position: relative; }
-  .banner .logo::after { content: ""; position: absolute; left: 8px; right: 8px; top: 15px; height: 6px; background: #f0f0f0; }
+  .banner .logo { margin-left: auto; flex: none; width: 44px; height: 44px; background: #1b1b1b; -webkit-mask: url("{{mark}}") center / contain no-repeat; mask: url("{{mark}}") center / contain no-repeat; }
 
   .page { min-height: 300px; padding: 20px 28px; display: grid; gap: 14px; align-content: start; }
   .page p, .page ol { margin: 0; }

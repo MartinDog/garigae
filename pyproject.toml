@@ -47,6 +47,6 @@ garigae = "src/garigae"
 "garigae.extension" = "extension"
 
 [tool.setuptools.package-data]
-garigae = ["*.html", "*.css"]
+garigae = ["*.html", "*.css", "*.png"]
 "garigae.extension" = ["manifest.json", "managed_schema.json", "*.js", "*.html"]
 "garigae.extension.icons" = ["*.png"]

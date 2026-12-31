@@ -8,6 +8,7 @@
 """
 
 import argparse
+import base64
 import csv
 import hashlib
 import hmac
@@ -936,13 +937,16 @@ class Handler(BaseHTTPRequestHandler):
         for sheet in ("theme", "wizard", "paper"):
             if "{{%s}}" % sheet in html:
                 html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
+        if "{{mark}}" in html:
+            mark = base64.b64encode((PAGES / "mark.png").read_bytes()).decode()
+            html = html.replace("{{mark}}", "data:image/png;base64," + mark)
         html = html.replace("{{names}}", json.dumps(dict(NAMES, **{FILE: "첨부 파일"}), ensure_ascii=False))
         for key, value in (values or {}).items():
             html = html.replace("{{%s}}" % key, json.dumps(value))
         html = html.replace("{{nonce}}", nonce)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
             "Content-Security-Policy":
-                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:; "
                 f"connect-src 'self' {connect}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         })
 

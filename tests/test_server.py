@@ -679,6 +679,12 @@ class Files(Http):
         self.assertEqual((sum(m["totals"].values()), sum(s["count"] for s in m["sites"])), (2, 2))
         self.assertNotIn("FILE", [c["name"] for c in m["categories"]])
 
+    def test_pages_carry_the_mark(self):
+        body = self.request("/login")[2]
+        body = body if isinstance(body, bytes) else body.encode()
+        self.assertIn(b'mask: url("data:image/png;base64,', body)
+        self.assertNotIn(b"{{", body)
+
     def test_quiet_devices(self):
         now = time.time()
         for account, days in (("kim", 0), ("lee", 7), ("lee", 9), ("park", 6)):
