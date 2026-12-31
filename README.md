@@ -1,354 +1,110 @@
 # garigae (가리개)
 
-**로그나 코드를 AI에게 보내기 전에 API 키와 개인정보를 가려 주는 도구입니다.** 터미널 명령(CLI), Claude Code 플러그인, 브라우저 확장으로 쓸 수 있고, 회사에서는 가린 내역을 관리 서버의 현황판으로 모아 볼 수 있습니다. 작은 회사도 쓸 수 있는 생성형 AI용 DLP(데이터 유출 방지)를 목표로 합니다.
+**ChatGPT 같은 AI에 글을 보내기 전에, 고객 이름이나 전화번호 같은 개인정보를 저절로 가려 주는 무료 프로그램입니다.**
 
-> **garigae** masks secrets and Korean personal data (API keys, tokens, resident registration numbers, phone numbers, emails, card numbers) *before* you paste logs into ChatGPT, Claude, Slack or a GitHub issue. A small open-source DLP (data loss prevention) for AI use: zero-dependency Python CLI, Claude Code plugin, browser extension and a self-hosted report dashboard. See [English](#english).
+보안 담당자가 없는 작은 회사도 AI를 안심하고 쓰게 하려고 만들었습니다. 혼자서도 쓸 수 있고, 회사 전체에 적용할 수도 있습니다.
 
-```console
-$ cat error.log | garigae
-user=<EMAIL_1> phone=<PHONE_1> key=<AWS_KEY_1>
-다시 로그인: <EMAIL_1>
-garigae: 4개를 가렸습니다 (EMAIL 2, PHONE 1, AWS_KEY 1)
-```
+![왼쪽은 내가 쓴 글, 오른쪽은 이름과 전화번호가 가려져 AI가 받는 글](docs/try.png)
 
-## 이럴 때 씁니다
+### [설치 없이 바로 써 보기](https://martindog.github.io/garigae/)
 
-- 에러 로그를 ChatGPT, Claude, Gemini 같은 AI 챗봇에 붙여넣기 전에 API 키와 토큰을 지우고 싶을 때
-- 주민등록번호, 전화번호, 이메일, 카드번호가 섞인 로그를 슬랙이나 GitHub 이슈에 올려야 할 때
-- Claude Code에 입력하는 프롬프트에 민감정보가 섞이면 전송 전에 자동으로 막고 싶을 때
-- 커밋이나 CI에서 키와 개인정보가 들어간 파일을 걸러내고 싶을 때
+글을 붙여넣으면 어떻게 가려지는지 바로 보입니다. 적은 글은 내 컴퓨터 밖으로 나가지 않습니다.
 
-## 특징
+## 왜 필요한가요?
 
-- **흐름이 남는 가림**: 같은 값에는 같은 번호(`<EMAIL_1>`)가 붙어, 가린 뒤에도 로그를 읽고 분석할 수 있습니다.
-- **한국형 정보**: 주민등록번호·외국인등록번호, 사업자등록번호, 계좌번호, 국내 휴대폰 번호, 카드번호를 찾습니다. 프로젝트 이름 같은 회사 금칙어도 정할 수 있습니다. 한글이 바로 붙어 있어도(`번호는010-1234-5678입니다`) 찾습니다.
-- **오탐 줄이기**: 주민등록번호는 생년월일을, 카드번호와 사업자등록번호는 검증 숫자를, 계좌번호는 앞뒤의 은행 이름이나 "계좌" 같은 말을 확인합니다.
-- **밖으로 보내지 않음**: 탐지는 모두 내 컴퓨터 안에서 하고, 원본을 저장하지 않습니다. 보고 주소를 설정한 브라우저 확장만 계정과 일부를 가린 값을 회사의 관리 서버로 보냅니다. 외부 의존성이 없습니다(Python 표준 라이브러리만 사용).
-- **종류별 설정**: 어떤 종류를 가리고 어떤 종류를 노출할지 정할 수 있습니다. 브라우저 확장에서는 가리기, 물어보기, 막기 중에서 고릅니다.
+직원이 고객 명단이나 상담 내용을 AI에 붙여넣으면, 그 개인정보는 회사 밖의 AI 업체로 넘어갑니다. AI를 못 쓰게 하면 일이 느려지고, 그냥 두면 불안합니다. garigae는 **AI는 그대로 쓰면서 개인정보만 가립니다.**
 
-## 설치
+- 내가 쓴 글: `홍길동 고객님(010-1234-5678)께 보낼 사과 문자를 써 줘`
+- AI가 받는 글: `<NAME_1> 고객님(<PHONE_1>)께 보낼 사과 문자를 써 줘`
 
-**CLI** (Python 3.9 이상)
+AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보거나, 원래 이름으로 바꿔 복사할 수 있습니다.
 
-```console
-$ pip install git+https://github.com/MartinDog/garigae
-```
+## 무엇을 찾나요?
 
-**Claude Code 플러그인** (Claude Code 안에서 입력, `python3` 필요)
-
-```
-/plugin install garigae --marketplace MartinDog/garigae
-```
-
-**브라우저 확장** (ChatGPT, Claude, Gemini, Copilot 웹)
-
-[extension/README.md](extension/README.md)를 보세요. 아직 웹 스토어에 올리지 않아 개발자 모드로 불러와야 합니다.
-
-CLI와 플러그인은 따로 설치하며, 설정 파일은 함께 씁니다. 브라우저 확장은 설정을 따로 가집니다.
-
-## CLI 사용법
-
-```console
-$ garigae error.log             # 파일을 가려서 출력 (원본 파일은 그대로)
-$ kubectl logs api | garigae    # 파이프 입력
-$ garigae --clip                # 클립보드 내용을 바로 가림
-$ garigae --check src/*.py      # 위치만 출력, 발견하면 종료 코드 1
-$ garigae --skip EMAIL a.log    # 이번 실행에서만 특정 종류 제외
-```
-
-Linux에서 `--clip`을 쓰려면 `wl-clipboard`, `xclip`, `xsel` 중 하나가 필요합니다.
-
-## Claude Code 플러그인
-
-플러그인을 켜 두면 프롬프트를 보낼 때마다 자동으로 검사합니다. 민감정보가 있으면 **Claude에게 보내지 않고**, 가린 버전을 클립보드에 넣어 줍니다. 붙여넣어 다시 보내면 됩니다.
-
-```
-UserPromptSubmit operation blocked by hook:
-garigae: 민감정보 2개(EMAIL 1, AWS_KEY 1)가 있어 Claude에게 보내지 않았습니다.
-가린 버전을 클립보드에 복사했습니다. 붙여넣어 다시 보내세요.
-
-메일 <EMAIL_1> 로 로그인이 안 돼. key=<AWS_KEY_1>
-```
-
-Claude Code의 입력 훅은 프롬프트를 고쳐 쓸 수 없어서, 자동으로 바꿔 보내지 않고 이렇게 한 번 막는 방식으로 동작합니다.
-
-| 명령 | 하는 일 |
+| 종류 | 예 |
 |---|---|
-| `/garigae:settings 이메일은 노출해줘` | 가릴 종류와 노출할 종류를 확인하고 변경 |
-| `/garigae:mask error.log` | 파일을 가린 버전으로만 읽도록 Claude에게 지시 ("이 로그 가려서 읽어줘"라고 말해도 됩니다) |
+| 사람 | 이름, 전화번호, 이메일, 주소, 주민등록번호·외국인등록번호 |
+| 돈 | 계좌번호, 카드번호, 사업자등록번호 |
+| 회사 | 직접 정한 금칙어(프로젝트 이름, 거래처 이름 등), 시스템의 비밀번호와 키 |
 
-알아둘 점:
+엑셀, 워드, 파워포인트, 한글(hwpx) 파일을 붙일 때도 내용을 검사하고, 가린 파일로 바꿔서 붙일 수 있습니다.
 
-- 클립보드를 쓸 수 없는 환경(SSH 등)에서는 가린 버전을 화면에 보여 주고, 길면 임시 파일로 저장해 경로를 알려 줍니다.
-- 검사에 실패하면(예: `python3` 없음) 프롬프트를 통과시키지 않고 막습니다.
-- **프롬프트 입력만 검사합니다.** Claude가 도구로 직접 읽는 파일이나 명령 출력은 가리지 않습니다. 그런 파일은 `/garigae:mask`로 읽게 하세요.
-- 막힌 프롬프트는 Claude에게 전달되지 않지만, 내 컴퓨터의 Claude Code 입력 기록 파일에는 남을 수 있습니다.
-- 백그라운드 에이전트의 보고나 예약 작업의 프롬프트에도 같은 검사가 적용됩니다.
-- Linux의 Claude Code 2.1.358에서 확인했습니다. macOS와 Windows는 아직 확인하지 못했습니다.
+## 혼자 쓰기
 
-## 브라우저 확장
+크롬이나 엣지에 확장을 넣으면 됩니다. 가입도, 서버도 필요 없습니다. ChatGPT, Claude, Gemini, Copilot 웹에서 동작합니다.
 
-ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글은 가려서 붙여넣고, 직접 입력한 민감정보는 보내는 순간에 전송을 막고 그 자리에서 가립니다. AI의 답변에 `<EMAIL_1>`이 나오면 마우스를 올려 원래 값을 보거나, 원래 값으로 바꿔 복사할 수 있습니다. 서버가 필요 없고, 회사는 브라우저 정책으로 설치와 설정을 강제할 수 있습니다. 설치, 관리자 설정, 한계는 [extension/README.md](extension/README.md)에 있습니다.
+1. [여기를 눌러 내려받고](https://github.com/MartinDog/garigae/archive/refs/heads/main.zip) 압축을 풉니다.
+2. 크롬 주소창에 `chrome://extensions`를 적고 엔터를 누릅니다. 엣지는 `edge://extensions`입니다.
+3. **개발자 모드**를 켭니다.
+4. **압축해제된 확장 프로그램을 로드합니다**를 누르고, 압축을 푼 폴더 안의 `extension` 폴더를 고릅니다.
+5. 열려 있던 AI 화면을 새로 고칩니다. `010-1234-5678`을 붙여넣어 `<PHONE_1>`로 바뀌면 다 된 것입니다.
 
-## 관리 서버
+확장은 압축을 푼 폴더에서 실행되므로 폴더를 지우거나 옮기지 마세요. 아직 Chrome 웹 스토어에 올리지 않아 이렇게 넣어야 합니다.
 
-브라우저 확장이 찾은 내역을 한곳에 모아 보고, 회사 정책을 모든 직원 PC에 적용하는 프로그램입니다. 사무실 PC 한 대에 설치 마법사로 설치하고, 직원 PC에는 서버가 띄워 주는 확장 설치 마법사로 확장을 넣습니다. 데이터베이스를 따로 설치하지 않습니다.
+## 회사에서 쓰기
 
-![garigae 현황판](docs/dashboard.png)
+사무실 PC 한 대를 관리용으로 정하면, 회사 규칙을 모든 직원에게 똑같이 적용하고 현황을 한눈에 볼 수 있습니다. 따로 사야 하는 장비나 프로그램은 없습니다.
+
+![현황판](docs/dashboard.png)
 
 *가짜 내역으로 찍은 화면입니다.*
 
-### 1. 관리 서버 설치 마법사
-
-현황판을 둘 PC에서 한 번 실행합니다. Python 확인, garigae 설치, 방화벽(Windows), 자동 실행 등록까지 차례로 묻고 진행합니다.
-
-**Windows** — PowerShell 창에 붙여넣습니다. 저장소를 내려받았으면 `install\server-install.bat`을 두 번 눌러도 됩니다.
-
-```powershell
-iwr -UseBasicParsing https://raw.githubusercontent.com/MartinDog/garigae/main/install/server-install.ps1 -OutFile "$env:TEMP\garigae-install.ps1"
-powershell -ExecutionPolicy Bypass -File "$env:TEMP\garigae-install.ps1"
-```
-
-**macOS** — 터미널에 붙여넣습니다.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/server-install.sh | bash
-```
-
-| 단계 | 하는 일 |
+| 할 수 있는 일 | 설명 |
 |---|---|
-| Python 확인 | 3.9 이상을 찾습니다. Windows에 없으면 winget으로 설치할지 묻습니다. |
-| garigae 설치 | 전용 폴더에 설치합니다. Windows는 `%LOCALAPPDATA%\garigae`, macOS는 `~/.garigae`입니다. |
-| 방화벽 (Windows) | 다른 PC의 보고를 받을 포트를 엽니다. 관리자 권한을 묻는 창이 뜹니다. |
-| 서버 시작 | PC를 켤 때마다 창 없이 자동으로 실행되게 등록하고, 바로 실행합니다. |
+| 회사 규칙 정하기 | 종류마다 가리기, 물어보기, 막기 중에서 고릅니다. 예를 들어 주민등록번호는 아예 막습니다. |
+| 현황 보기 | 어떤 정보가 얼마나 가려졌는지, 확장을 끈 것으로 보이는 직원이 있는지 봅니다. |
+| 거래처에 낼 보고서 | 한 달 현황을 A4 한 장으로 인쇄합니다. |
+| 직원 안내문과 동의서 | 회사 설정이 채워진 초안을 인쇄합니다. |
+| ISMS, ISMS-P 준비 | 어떤 기준에 도움이 되는지 [대응표](docs/isms-p.md)로 정리했습니다. |
 
-이미 Python이 있고 직접 설치하려면 `pip install`한 뒤 `garigae serve`를 실행해도 됩니다. 자동 실행은 `garigae autostart on`으로 등록하고 `garigae autostart off`로 지웁니다.
+### 시작하는 순서
 
-### 2. 설정 마법사
+**1. 관리용 PC에 설치하기.** 이 저장소를 [내려받아](https://github.com/MartinDog/garigae/archive/refs/heads/main.zip) 압축을 풀고, `install` 폴더의 `server-install.bat`을 두 번 누릅니다. 설치 마법사가 차례로 안내합니다. 맥은 [이 방법](ReadMeForDev.md#1-관리-서버-설치-마법사)을 따르세요.
 
-설치가 끝나면 브라우저에 설정 마법사가 열립니다. 열리지 않으면 터미널에 나온 주소를 직접 엽니다.
+**2. 설정하기.** 설치가 끝나면 브라우저에 설정 화면이 열립니다. 관리자 비밀번호를 정하고 순서를 따라가면 직원에게 줄 주소가 나옵니다.
 
-| 단계 | 하는 일 |
-|---|---|
-| 1. 관리자 | 현황판에 로그인할 관리자의 아이디와 비밀번호를 정합니다. |
-| 2. 받을 범위 | 이 PC의 보고만 받을지, 사내 다른 PC의 보고도 받을지 고릅니다. 내역을 보관할 기간도 정합니다. |
-| 3. 확장 연결 | 직원 PC에서 열 주소를 보여 주고, 첫 보고가 들어오는지 확인합니다. |
+**3. 직원 PC에 확장 넣기.** 직원이 그 주소를 크롬에서 열면 이름을 적고 확장을 넣는 화면이 나옵니다.
 
-![설정 마법사](docs/setup-connect.png)
+![직원 PC의 확장 설치 화면](docs/join.png)
 
-설정을 바꾸거나 비밀번호를 잊었으면 `garigae serve --setup`으로 마법사를 다시 엽니다. 서버를 끄려면 `garigae serve --stop`을 실행합니다.
+컴퓨터를 잘 아는 사람이 곁에 있으면 더 쉽습니다. 자세한 설정은 [개발자 안내](ReadMeForDev.md#관리-서버)에 있습니다.
 
-### 3. 직원 PC의 확장 설치 마법사
+## 자주 묻는 질문
 
-직원 PC의 크롬에서 설정 마법사가 알려 준 주소(`http://서버-주소:8787/join/...`)를 엽니다. 현황판 아래쪽에도 같은 주소가 있습니다.
+**돈이 드나요?**
+아니요. 누구나 무료로 쓰고 고칠 수 있는 오픈소스(MIT)입니다.
 
-| 단계 | 하는 일 |
-|---|---|
-| 1. 내려받기 | 이름을 적으면, 그 이름과 보고 주소가 들어 있는 확장을 내려받습니다. |
-| 2. 크롬에 넣기 | 압축을 풀고 `chrome://extensions`에서 폴더를 고릅니다. 화면이 순서를 알려 줍니다. |
-| 3. 확인 | 챗봇에 가짜 전화번호를 보내면, 서버가 보고를 받았는지 바로 보여 줍니다. |
+**혼자 쓰면 누가 제 글을 보나요?**
+아니요. 가리는 일은 모두 내 컴퓨터 안에서 합니다. 만든 사람에게 가는 정보도 없습니다.
 
-![확장 설치 마법사](docs/join.png)
+**회사에서 쓰면 사장님이 직원의 글을 볼 수 있나요?**
+아니요. 관리용 PC에는 계정, AI 사이트, 정보의 종류, `010-****-5678`처럼 일부만 보이는 값, 처리 결과, 붙인 파일의 수, 접속한 날짜와 IP 주소가 남습니다. 쓴 글 전체와 파일의 이름, 내용은 남지 않습니다.
 
-이렇게 넣은 확장은 이름과 보고 주소를 옵션에서 바꿀 수 없습니다. 크롬은 웹 스토어에 없는 확장을 프로그램이 대신 설치하지 못하게 막기 때문에, 폴더를 고르는 단계는 사람이 직접 해야 합니다. 직원이 확장을 지우지 못하게 하려면 [회사에서 강제 적용하기](extension/README.md#회사에서-강제-적용하기)를 보세요.
+**직원에게 알려야 하나요?**
+네. 직원의 사용 내역을 모으는 것이므로 먼저 알리고 동의를 받으세요. 안내문과 동의서 초안이 들어 있습니다. 법률 자문이 아니므로 쓰기 전에 전문가의 검토를 받으세요.
 
-### 현황판
+**직원이 확장을 끄면 어떻게 하나요?**
+지금은 막지 못합니다. 대신 7일 넘게 접속하지 않은 직원이 현황판에 나옵니다. 확장이 Chrome 웹 스토어에 올라가면 회사 정책으로 끄지 못하게 할 수 있습니다.
 
-현황판에서는 날짜별 건수, 개인·사업자 정보와 나머지의 비율, 종류·계정·사이트별 순위, 최근 내역을 봅니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있고 CSV로 내려받을 수 있습니다.
+**이것만 있으면 ISMS 인증을 받나요?**
+아니요. 준비에 도움이 되는 자료를 만들어 줄 뿐, 인증을 대신하지 않습니다.
 
-| | 내용 |
-|---|---|
-| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 처리 결과(가림, 그대로 둠, 막음), 파일을 붙이거나 막은 사실과 파일 수, 보낸 PC의 IP 주소, 받은 시각, 계정별로 확장이 접속한 날짜 |
-| 저장하지 않는 것 | 입력한 글 전체, 값 전체, 첨부 파일의 이름과 내용, AI의 답변, 관리자 비밀번호의 원문 |
-| 보관 기간 | 내역은 기본 90일, 접속 기록과 이름이 없는 집계는 기본 3년. [관리](#관리)에서 바꿈 |
-| 저장 위치 | 설정 파일이 있는 폴더의 `reports.db`와 `server.json` (`--data`로 변경) |
+## 꼭 알아 두세요
 
-나머지 옵션은 `garigae serve --help`로 볼 수 있습니다.
+- **모든 개인정보를 찾지는 못합니다.** "이름:"이나 "과장님" 같은 단서가 없는 이름, 번지가 없는 주소는 놓칠 수 있습니다. 중요한 글은 보내기 전에 한 번 더 확인하세요.
+- PDF와 그림, 옛 형식의 파일(xls, doc, hwp)은 내용을 검사하지 못합니다. 붙이기 전에 한 번 묻습니다.
+- PC의 크롬과 엣지에서만 동작합니다. 휴대폰 앱과 PC용 ChatGPT 앱에서는 동작하지 않습니다.
+- 아직 초기 버전입니다. 실제 ChatGPT, Claude, Gemini, Copilot 사이트와 Windows, 맥에서는 충분히 확인하지 못했습니다. 이상한 점은 [여기](https://github.com/MartinDog/garigae/issues)에 알려 주세요. 누구나 보는 곳이니 개인정보는 적지 마세요.
+- 관리용 PC는 사무실 안에서만 접속하게 두세요. 인터넷에 열어 두면 안 됩니다.
 
-### 정책
+## 더 보기
 
-현황판의 **정책**에서 종류별로 할 일과 회사 금칙어를 정합니다. 직원 PC의 확장이 받아 가서 따르며, 보통 10분 안에 적용됩니다. 서버가 꺼져 있으면 마지막으로 받은 정책을 계속 씁니다.
-
-| 할 일 | 동작 |
-|---|---|
-| 가리기 (기본) | `<PHONE_1>` 같은 표시로 바꿔서 보냅니다. |
-| 물어보기 | 가릴지 그대로 보낼지 직원에게 묻습니다. 그대로 두기를 고르면 현황판에 "그대로 둠"으로 남습니다. |
-| 막기 | 지우기 전에는 보내거나 붙여넣지 못합니다. |
-| 검사 안 함 | 찾지 않고 그대로 보냅니다. |
-
-**첨부 파일**과 그림의 내용은 검사하지 못합니다. 그래서 붙이기 전에 직원에게 확인을 받거나(기본), 아예 붙이지 못하게 막습니다. 붙이거나 막은 사실과 파일 수는 현황판에 따로 나오고, 파일의 이름과 내용은 보고하지 않습니다. **묻지 않음**으로 정하면 아무것도 보고하지 않습니다.
-
-CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [설정](#설정)에서 정합니다.
-
-### 관리
-
-현황판의 **관리**에서 사용자, 보관 기간, 백업, 접속 기록을 다룹니다.
-
-![관리 화면](docs/admin.png)
-
-| | 내용 |
-|---|---|
-| 사용자 | 관리자는 모든 것을 하고, 열람자는 현황판, 월간 보고서, 고지·동의서만 봅니다. |
-| 접속 기록 | 로그인, 내역 조회와 내려받기, 정책과 권한 변경을 누가 언제 어느 IP에서 했는지 남깁니다. 중간의 기록을 고치거나 지우면 화면에 알립니다. CSV로 내려받을 수 있습니다. |
-| 보관 기간 | 내역과 접속 기록의 기간을 따로 정합니다. |
-| 백업 | 하루에 한 번 `backups` 폴더에 남기고, 최근 7개를 둡니다. |
-
-예전 버전에서 올렸으면 아이디 `admin`과 쓰던 비밀번호로 로그인합니다.
-
-```console
-$ garigae backup                      # 지금 백업
-$ garigae backup --to D:\garigae백업    # 앞으로 다른 디스크에 백업
-$ garigae backup --restore 파일.zip     # 되돌리기 (서버를 끄고 실행)
-```
-
-백업 파일은 암호화하지 않습니다. 내역이 그대로 들어 있으니 아무나 열 수 없는 곳에 두세요.
-
-### HTTPS 켜기
-
-서버 PC에서 한 번 실행합니다.
-
-```console
-$ garigae https on       # 인증서를 만들고 HTTPS로 다시 시작
-$ garigae https status   # 지문과 끝나는 날 보기
-$ garigae https off
-```
-
-그다음 직원 PC마다 현황판의 설치 주소를 열면 인증서를 등록하는 화면이 먼저 나옵니다. **화면에 나온 지문이 관리 화면의 지문과 같은지 확인하고** 등록하세요. 이미 넣은 확장은 인증서만 등록하면 그대로 쓸 수 있지만, 등록하기 전까지는 보고가 도착하지 않습니다.
-
-서버 PC의 IP 주소가 바뀌거나 인증서가 끝나면(약 2년 3개월) `garigae https on`을 다시 실행하고 직원 PC에도 다시 등록해야 합니다. 공유기에서 서버 PC의 IP 주소를 고정해 두세요.
-
-### ISMS-P 대응
-
-어느 인증기준에 도움이 되고 회사가 직접 할 일은 무엇인지 [ISMS-P 대응표](docs/isms-p.md)에 정리했습니다. garigae를 설치했다고 인증을 받는 것은 아닙니다.
-
-### 월간 보고서
-
-현황판의 **월간 보고서**에서 한 달의 현황을 A4 한 장으로 만들어 인쇄하거나 PDF로 저장합니다. 거래처가 AI 보안 현황을 물을 때 내는 용도입니다. 적용 계정 수, 종류별 처리 방법과 결과별 건수, 서비스별 건수, 운영 방식과 범위 밖이 들어가고, 직원 이름과 값은 들어가지 않습니다. 인증서가 아니며, ISMS나 ISMS-P 인증을 대신하지 않습니다.
-
-![월간 보고서](docs/monthly.png)
-
-*가짜 내역으로 찍은 화면입니다.*
-
-### 고지·동의서
-
-현황판의 **고지·동의서**에서 직원에게 줄 안내문과 개인정보 수집·이용 동의서를 인쇄합니다. 회사 이름, 지금의 정책, 실제로 기록하는 항목과 보관 기간이 채워져 있습니다. **법률 자문이 아닌 초안이므로 쓰기 전에 전문가의 검토를 받으세요.** 0.6.0부터 파일을 붙인 사실도 기록하므로, 예전 양식으로 동의를 받았으면 새 양식으로 다시 알리고 동의를 받으세요.
-
-쓰기 전에 알아 둘 점:
-
-- **사내망에서만 쓰세요.** 인터넷에서 접속할 수 있게 열어 두지 마세요.
-- 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. [HTTPS를 켜세요](#https-켜기). 인증 기관에서 받은 인증서가 있으면 `--cert`와 `--key`로 넣습니다.
-- 설정 마법사의 주소는 서버를 실행한 사람만 알 수 있고, 설정을 마치면 쓸 수 없게 됩니다.
-- 서버가 꺼져 있는 동안의 보고는 사라집니다. 확장은 다시 보내지 않습니다.
-- 보고 주소를 아는 사람은 가짜 보고를 보내고, 정책과 금칙어 목록을 볼 수 있습니다. 금칙어는 직원 PC에도 저장되니, 직원이 알면 안 되는 말은 넣지 마세요. 보고 주소로는 현황판을 볼 수 없습니다.
-- HTTP를 쓰면 같은 네트워크의 공격자가 정책을 바꿔치기해 검사를 끌 수도 있습니다. 걱정되면 HTTPS를 켜거나 [브라우저 정책](extension/README.md#회사에서-강제-적용하기)으로 설정을 잠그세요.
-- 적용 계정 수는 설치할 때 적은 이름을 센 것입니다. 한 사람이 PC 두 대에서 같은 이름을 쓰면 하나로 셉니다.
-- 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
-- 직원의 사용 내역을 모으는 기능입니다. 직원에게 알리고, 개인정보 보호 관련 법에 맞는지 확인한 뒤 쓰세요.
-- Linux에서 확인했습니다. Windows와 macOS의 설치 마법사와 자동 실행, 인증서 등록, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 실제 PC에서 확인하지 못했습니다. 문제가 있으면 이슈로 알려 주세요.
-
-## 설정
-
-기본값은 모든 종류를 가리는 것입니다. 설정은 CLI와 플러그인에 함께 적용됩니다.
-
-```console
-$ garigae config                       # 현재 설정 보기
-$ garigae config --expose EMAIL,PHONE  # 가리지 않고 노출
-$ garigae config --mask EMAIL          # 다시 가림
-$ garigae config --reset               # 모두 가림 (기본값). 금칙어는 남음
-$ garigae config --word "프로젝트 가온"   # 금칙어 추가
-$ garigae config --unword "프로젝트 가온" # 금칙어 삭제
-```
-
-설정 파일은 `~/.config/garigae/config.json`입니다(Windows는 `%APPDATA%\garigae\config.json`). 직접 고쳐도 됩니다.
-
-```json
-{ "expose": ["EMAIL", "PHONE"], "words": ["프로젝트 가온"] }
-```
-
-`GARIGAE_CONFIG` 환경 변수로 다른 경로를 지정할 수 있습니다. 저장소 안의 파일은 설정으로 읽지 않으므로, 내려받은 프로젝트가 보호를 몰래 끌 수 없습니다.
-
-## 탐지 항목
-
-| 종류 | 대상 | 예시 (가짜 값) |
-|---|---|---|
-| `PRIVATE_KEY` | PEM·PGP 개인키 | `-----BEGIN ... PRIVATE KEY-----` |
-| `JWT` | JWT | `eyJhbGci...` |
-| `GITHUB_TOKEN` | GitHub 토큰 | `ghp_...`, `github_pat_...` |
-| `AWS_KEY` | AWS 액세스 키 ID | `AKIA...` |
-| `AWS_SECRET` | AWS 시크릿 액세스 키 | `aws_secret_access_key = ...` |
-| `URL_PASSWORD` | 접속 URL의 비밀번호 | `postgres://app:비밀번호@db/x` |
-| `EMAIL` | 이메일 | `kim@example.com` |
-| `RRN` | 주민등록번호·외국인등록번호 | `900101-1234567` |
-| `CARD` | 카드번호 | `4111 1111 1111 1111` |
-| `BRN` | 사업자등록번호 | `123-45-67891` |
-| `ACCOUNT` | 은행 이름이나 "계좌"가 앞뒤에 있는 계좌번호 | `국민은행 123456-01-234567` |
-| `PHONE` | 국내 휴대폰 번호 | `010-1234-5678`, `+82 10-1234-5678` |
-| `WORD` | 직접 정한 금칙어 (2~50자, 200개까지) | `프로젝트 가온` |
-
-## pre-commit과 CI
-
-`--check`는 값을 출력하지 않고 `파일:줄: 종류`만 출력하며, 발견하면 종료 코드 1로 끝납니다.
-
-```yaml
-# .pre-commit-config.yaml
-repos:
-  - repo: https://github.com/MartinDog/garigae
-    rev: v0.2.0
-    hooks:
-      - id: garigae
-```
-
-## 비슷한 도구와 고르는 법
-
-| 필요한 것 | 맞는 도구 |
-|---|---|
-| 붙여넣기 직전에 로그의 키와 한국형 개인정보 가리기, Claude Code 프롬프트 검사 | **garigae** |
-| Git 저장소와 커밋 기록 전체에서 유출된 키 찾기 | [gitleaks](https://github.com/gitleaks/gitleaks), [TruffleHog](https://github.com/trufflesecurity/trufflehog) |
-| 내 LLM 앱의 입력과 스트리밍 응답을 코드에서 가리기 (Python 라이브러리) | [garim](https://pypi.org/project/garim/) |
-| 이름, 주소처럼 문맥으로 판단해야 하는 개인정보 | [Microsoft Presidio](https://github.com/microsoft/presidio) |
-
-garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. 저장소 전체 검사나 문맥 기반 탐지를 대신하지 않으니 함께 쓰세요.
-
-## 한계
-
-**모든 민감정보를 찾아내지는 못합니다.** 붙여넣기 전에 결과를 직접 확인하세요.
-
-- 이름, 주소, 유선전화, 은행 이름이나 "계좌" 같은 말이 옆에 없는 계좌번호, 표에 없는 서비스의 키, `password=...` 같은 일반 비밀번호는 찾지 못합니다.
-- 우연히 형식이 맞는 숫자를 가릴 수 있습니다.
-- 이미 유출된 키는 가려도 소용없습니다. 즉시 폐기하고 재발급하세요.
+- [개발자 안내](ReadMeForDev.md): 터미널 명령, Claude Code 플러그인, 서버 옵션, 탐지 규칙
+- [브라우저 확장 안내](extension/README.md) · [ISMS-P 대응표](docs/isms-p.md) · [개인정보 처리방침](docs/privacy.md)
 
 ## English
 
-**garigae** ("가리개", Korean for *cover*) masks secrets and personal data in text before it leaves your machine.
-
-- **Use it when** you paste logs or code into an AI chatbot, Slack or a GitHub issue, or when you want Claude Code to stop a prompt that contains a secret.
-- **Detects** private keys, JWTs, GitHub tokens, AWS keys, passwords in connection URLs, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked), business registration numbers (checksum-checked), bank account numbers next to a bank name or an account keyword, Korean mobile numbers, and forbidden words you define.
-- **Consistent placeholders**: the same value always becomes the same placeholder (`<EMAIL_1>`), so masked logs stay readable.
-- **Stays in-house**: detection runs locally and originals are never stored. Only the browser extension, and only when a report address is set, sends partially masked values to your own report server. No dependencies beyond the Python standard library.
-- **Configurable**: `garigae config --expose EMAIL` leaves a kind unmasked, `--word` adds a forbidden word; the CLI and the plugin share the setting.
-
-```console
-$ pip install git+https://github.com/MartinDog/garigae
-$ cat error.log | garigae      # mask a file or a pipe
-$ garigae --clip               # mask the clipboard in place
-$ garigae --check src/*.py     # report locations only, exit 1 if anything is found
-```
-
-A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [extension/](extension/README.md): it masks pasted text and blocks a send that still contains secrets. Each kind can be masked, asked about or blocked, and placeholders in the reply can be turned back into the original values on that page. It is not yet on the Chrome Web Store.
-
-As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
-
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) and the outcome (masked, kept as is or blocked) for each finding — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, ask about or block attachments, plus company forbidden words) in the dashboard and the extensions pick it up. There are admin and viewer accounts, a tamper-evident access log, daily backups, and one-command HTTPS (`garigae https on`). It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
-
-It is rule-based and does not find names, addresses, bank account numbers without such context, or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
-
-## 개발
-
-```console
-$ python -m unittest discover tests                # 탐지 규칙, CLI, 훅, 관리 서버
-$ node --test extension/test/rules.test.js
-$ claude plugin validate .
-```
+**garigae** is a free, open-source (MIT) DLP (data loss prevention) tool that masks Korean personal data and secrets *before* they reach ChatGPT, Claude, Gemini or Copilot. It includes a browser extension, a self-hosted dashboard for small teams, a zero-dependency Python CLI and a Claude Code plugin. Detection runs locally. It finds names, phone numbers, addresses, resident registration numbers, bank accounts, card numbers, emails, API keys and tokens, in text and in Office attachments. See [the developer guide](ReadMeForDev.md#english).
 
 ## 라이선스
 

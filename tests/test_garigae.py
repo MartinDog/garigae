@@ -249,5 +249,12 @@ class Hook(unittest.TestCase):
         self.assertNotEqual(run("깨진 입력").returncode, 0)
 
 
+class TryPageTest(unittest.TestCase):
+    def test_uses_the_same_code_as_the_extension(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("rules.js", "inspect.js"):
+            self.assertEqual((root / "docs/try" / name).read_bytes(), (root / "extension" / name).read_bytes(), name)
+
+
 if __name__ == "__main__":
     unittest.main()

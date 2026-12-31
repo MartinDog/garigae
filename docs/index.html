@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 이 페이지는 어디로도 접속하지 못한다. 적은 글과 고른 파일이 밖으로 나갈 길이 없다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="AI에 보내기 전에 이름, 전화번호, 주민등록번호, 계좌번호를 가려 주는 무료 프로그램 garigae를 설치 없이 써 보세요.">
+<title>garigae 체험: AI에 보내기 전에 개인정보 가리기</title>
+<link rel="stylesheet" href="try/try.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>garigae 체험</h1>
+    <p>ChatGPT 같은 AI에 글을 보내기 전에 개인정보를 가려 줍니다. 아래에 글을 붙여넣어 보세요.</p>
+  </header>
+
+  <p class="safe"><strong>적은 글은 이 컴퓨터 밖으로 나가지 않습니다.</strong> 인터넷을 끊고 써도 똑같이 동작합니다.</p>
+
+  <div class="panes">
+    <section>
+      <label for="input"><h2>내가 쓴 글</h2></label>
+      <textarea id="input" spellcheck="false" autocomplete="off"></textarea>
+      <div class="row">
+        <button type="button" id="sample">예시 넣기</button>
+        <button type="button" id="clear">지우기</button>
+      </div>
+    </section>
+    <section>
+      <h2 id="output-title">AI가 받는 글</h2>
+      <pre id="output" tabindex="0" role="region" aria-labelledby="output-title"></pre>
+      <p id="result" role="status"></p>
+    </section>
+  </div>
+
+  <section class="file">
+    <h2>파일도 검사해 보기</h2>
+    <p>엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx), CSV, 글자 파일을 고를 수 있습니다. 파일도 밖으로 나가지 않습니다.</p>
+    <input type="file" id="file" aria-label="검사할 파일">
+    <div id="file-result" role="status"></div>
+  </section>
+
+  <section class="next">
+    <h2>평소에 쓰려면</h2>
+    <p>브라우저에 확장을 넣으면 ChatGPT, Claude, Gemini, Copilot에 글을 붙여넣을 때 저절로 가려집니다. AI의 답변에서는 원래 값으로 다시 보입니다. 돈도 가입도 필요 없습니다.</p>
+    <p><a href="https://github.com/MartinDog/garigae#readme">설치 방법 보기</a></p>
+  </section>
+
+  <footer>정해진 규칙으로 찾기 때문에 놓치는 것이 있습니다. 중요한 글은 보내기 전에 한 번 더 확인하세요.</footer>
+</main>
+<script src="try/rules.js"></script>
+<script src="try/inspect.js"></script>
+<script src="try/try.js"></script>
+</body>
+</html>

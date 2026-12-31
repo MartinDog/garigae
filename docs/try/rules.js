@@ -1,0 +1,447 @@
+// garigae 탐지 규칙의 자바스크립트판.
+// src/garigae/rules.py, core.py와 같은 결과를 내야 한다. 두 구현은 tests/cases.json을 함께 통과한다.
+(function (root) {
+  "use strict";
+
+  const digits = (value) => value.replace(/[^0-9]/g, "");
+  // +82 10-... 과 010-... 을 같은 번호로 본다.
+  const phoneKey = (value) => digits(value).replace(/^820?/, "0");
+
+  // 생년월일만 검사한다. 2020년 10월 이후 발급된 번호에는 검증 숫자가 없다.
+  function validRrn(value) {
+    const d = digits(value);
+    const year = ("1256".includes(d[6]) ? 1900 : 2000) + Number(d.slice(0, 2));
+    const month = Number(d.slice(2, 4));
+    const day = Number(d.slice(4, 6));
+    const born = new Date(year, month - 1, day);
+    return (
+      born.getFullYear() === year &&
+      born.getMonth() === month - 1 &&
+      born.getDate() === day &&
+      born <= new Date()
+    );
+  }
+
+  function validCard(value) {
+    let total = 0;
+    [...digits(value)].reverse().forEach((ch, i) => {
+      const n = Number(ch) * (1 + (i % 2));
+      total += n > 9 ? n - 9 : n;
+    });
+    return total % 10 === 0;
+  }
+
+  // 사업자등록번호의 검증 숫자.
+  function validBrn(value) {
+    const d = [...digits(value)].map(Number);
+    const total = [1, 3, 7, 1, 3, 7, 1, 3, 5].reduce((sum, w, i) => sum + w * d[i], 0) + Math.floor((d[8] * 5) / 10);
+    return (10 - (total % 10)) % 10 === d[9];
+  }
+
+  // 계좌번호에는 은행 공통의 검증 숫자가 없다. 길이만 보고, 전화번호는 뺀다.
+  function validAccount(value) {
+    if (/^0[0-9]{1,2}-[0-9]{3,4}-[0-9]{4}$/.test(value)) return false; // "부산 051-123-4567"
+    const d = digits(value);
+    return d.length >= 10 && d.length <= 14 && !/^01[016789][0-9]{7,8}$/.test(d);
+  }
+
+  // 이름처럼 보이지만 이름이 아닌 말. 앞의 것은 이 말로 시작하면, 뒤의 것은 똑같으면 뺀다.
+  const NOT_NAME_START =
+    "이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split(" ");
+  const NOT_NAME = new Set(
+    "이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간".split(" ")
+  );
+  const NOT_CITY = "다시 즉시 혹시 역시 잠시 동시 표시 임시 일시 정시 당시 반드시 무시 제시 공시 요구 연구 친구 누구 가구 기구 도구 입구 출구 청구 복구 욕구 야구 축구 농구".split(" ");
+  // 표에서 이름과 주소가 들어 있는 칸의 제목
+  const NAME_HEADS = new Set(
+    "이름 성명 성함 고객명 회원명 직원명 사원명 환자명 학생명 담당자 담당자명 대표자 대표자명 예금주 수취인 수령인 신청인 신청자 계약자 작성자 받는분 받는사람 보내는분 보내는사람 고객이름 회원이름 직원이름".split(" ")
+  );
+  const ADDRESS_HEADS = new Set("주소 자택주소 집주소 배송지 배송주소 배송지주소 거주지 소재지 사업장주소 회사주소 도로명주소 지번주소 address".split(" "));
+  const NAME_CELL = /^(?:[가-힣]{2,5}|[가-힣] [가-힣]{1,3}|[A-Za-z][A-Za-z.'-]*(?: [A-Za-z.'-]+){1,3})$/;
+  // 다른 곳에서도 찾아볼 이름의 수. 수만 줄의 명단에서 느려지지 않게 한다.
+  const MAX_NAMES = 500;
+
+  // "구매팀 과장", "이번달 고객"의 앞부분은 이름이 아니다.
+  const validName = (value) =>
+    !(NOT_NAME.has(value) || NOT_NAME_START.some((w) => value.startsWith(w)) || /[팀점들달팅님부급별의는를에적]$/.test(value));
+  const validAddress = (value) => !NOT_CITY.some((w) => value.startsWith(w + " ")); // "다시 위로 3"
+  const addressKey = (value) => value.replace(/[ ,]/g, "");
+
+  // 표의 한 줄을 칸으로 나눈다. 쉼표로 나눈 줄에서는 따옴표 안의 쉼표를 칸의 일부로 본다.
+  function cellsOf(line, mark) {
+    const cells = [];
+    let start = 0;
+    let quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      if (line[i] === '"' && mark === ",") quoted = !quoted;
+      else if (line[i] === mark && !quoted) {
+        cells.push([start, i]);
+        start = i + 1;
+      }
+    }
+    cells.push([start, line.length]);
+    return cells;
+  }
+
+  // 엑셀에서 복사한 표나 CSV에서 제목이 이름이나 주소인 칸의 값을 찾는다.
+  function tableValues(text) {
+    const found = [];
+    const trim = (value) => value.replace(/^[ "\r]+|[ "\r]+$/g, "");
+    let heads = [];
+    let mark = "";
+    let width = 0;
+    let at = 0;
+    for (const line of text.split("\n")) {
+      const begin = at;
+      at += line.length + 1;
+      if (line.length > 10000) {
+        heads = [];
+        continue;
+      }
+      const cells = heads.length ? cellsOf(line, mark) : [];
+      if (heads.length && cells.length === width) {
+        for (const [i, label] of heads) {
+          const cell = line.slice(...cells[i]);
+          const value = trim(cell);
+          if (label === "NAME" ? !NAME_CELL.test(value) : value.length < 5 || value.startsWith("<")) continue;
+          const start = begin + cells[i][0] + cell.indexOf(value);
+          found.push({ label, start, end: start + value.length, value, key: label === "ADDRESS" ? addressKey(value) : value });
+        }
+        continue;
+      }
+      heads = [];
+      for (const sign of "\t|,") {
+        if (!line.includes(sign)) continue;
+        const row = cellsOf(line, sign);
+        row.forEach(([a, b], i) => {
+          const title = trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase();
+          if (NAME_HEADS.has(title)) heads.push([i, "NAME"]);
+          else if (ADDRESS_HEADS.has(title)) heads.push([i, "ADDRESS"]);
+        });
+        if (heads.length) {
+          mark = sign;
+          width = row.length;
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  // 겹치는 구간은 앞에 있는 규칙이 이긴다. value 그룹이 있으면 그 부분만 가린다.
+  // 한글은 \w, \b에서 단어 문자가 아니므로 경계는 ASCII 문자 집합으로 직접 적는다.
+  const RULES = [
+    {
+      label: "PRIVATE_KEY",
+      // END가 없으면(잘린 로그) 안전하게 끝까지 가린다.
+      pattern:
+        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+    },
+    {
+      label: "JWT",
+      pattern: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+    },
+    {
+      label: "GITHUB_TOKEN",
+      pattern: /gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{50,}/g,
+    },
+    {
+      label: "AWS_KEY",
+      pattern: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g,
+    },
+    {
+      label: "AWS_SECRET",
+      pattern:
+        /secret_?access_?key["']?\s*[:=]\s*["']?(?<value>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/dgi,
+    },
+    {
+      label: "URL_PASSWORD",
+      pattern: /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@]{0,256}:(?<value>[^\s/]{1,512})@/dgi,
+    },
+    {
+      label: "EMAIL",
+      pattern: /[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}/g,
+      // git@github.com:owner/repo 는 이메일이 아니라 SSH 주소다.
+      valid: (value) => !value.startsWith("git@"),
+      key: (value) => value.toLowerCase(),
+    },
+    {
+      label: "RRN",
+      pattern: /(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])/g,
+      valid: validRrn,
+      key: digits,
+    },
+    {
+      label: "CARD",
+      pattern:
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])/g,
+      valid: validCard,
+      key: digits,
+    },
+    {
+      label: "BRN",
+      // 하이픈이 없으면 흔한 10자리 숫자와 구별되지 않아, 앞에 "사업자"가 있을 때만 찾는다.
+      pattern:
+        /(?:(?<![0-9A-Za-z-])(?=[0-9]{3}-[0-9]{2}-[0-9]{5}(?![0-9A-Za-z]|-[0-9]))|사업자[^0-9\n]{0,12}(?=[0-9]{10}(?![0-9A-Za-z]|-[0-9])))(?<value>[0-9]{3}-?[0-9]{2}-?[0-9]{5})/dg,
+      valid: validBrn,
+      key: digits,
+    },
+    {
+      label: "ACCOUNT",
+      // 앞뒤에 은행 이름이나 "계좌" 같은 말이 있을 때만 찾는다.
+      pattern:
+        /(?:계좌|입금|송금|이체|은행|뱅크|(?<![A-Za-z])[Aa][Cc][Cc][Oo][Uu][Nn][Tt])[^0-9\n]{0,12}(?<value>[0-9]{2,6}(?:-[0-9]{1,8}){1,4}|[0-9]{10,14})(?![0-9A-Za-z]|-[0-9])/dg,
+      valid: validAccount,
+      key: digits,
+    },
+    {
+      label: "ACCOUNT",
+      // "국민 123456-04-123456"처럼 은행 이름만 바로 붙은 경우. "우리", "하나"는 흔한 말이라 하이픈이 있어야 한다.
+      pattern:
+        /(?<![A-Za-z])(?:국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|우체국|새마을금고|카카오뱅크|카카오|토스뱅크|토스|케이뱅크|아이엠뱅크|KB|NH|IBK|SC|KDB|MG)[ :)]{0,3}(?<value>[0-9]{2,6}(?:-[0-9]{1,8}){1,4})(?![0-9A-Za-z]|-[0-9])/dg,
+      valid: validAccount,
+      key: digits,
+    },
+    {
+      label: "ACCOUNT",
+      // "123456-04-123456 국민은행"처럼 뒤에 붙은 경우.
+      pattern:
+        /(?<![0-9A-Za-z-])[0-9]{2,6}(?:-[0-9]{1,8}){1,4}(?=[ (]{0,3}(?:국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|우체국|새마을금고|카카오뱅크|카카오|토스뱅크|토스|케이뱅크|아이엠뱅크|KB|NH|IBK|SC|KDB|MG))/g,
+      valid: validAccount,
+      key: digits,
+    },
+    {
+      label: "PHONE",
+      pattern:
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:\+?82[- .]?(?:\(0\)|0)?|0)1[016789][- .]?[0-9]{3,4}[- .]?[0-9]{4}(?![0-9A-Za-z])/g,
+      key: phoneKey,
+    },
+    {
+      label: "PHONE",
+      // 유선전화는 지역번호 뒤에 하이픈이나 괄호가 있을 때만 찾는다.
+      pattern: /(?<![0-9A-Za-z-])\(?0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|50[2-8]?)[-)][ ]?[0-9]{3,4}-[0-9]{4}(?![0-9A-Za-z]|-[0-9])/g,
+      key: phoneKey,
+    },
+    // 이름에는 정해진 형식이 없다. 앞뒤에 이름이라는 단서가 있을 때만 찾는다.
+    {
+      label: "NAME", // "이름: 홍길동", "name": "홍길동"
+      pattern:
+        /(?:이름|성명|성함|고객명|회원명|직원명|사원명|환자명|학생명|담당자명?|대표자명?|예금주|수취인|수령인|신청[인자]|계약자|작성자|받는 ?(?:분|사람)|보내는 ?(?:분|사람)|(?<![A-Za-z])[Nn][Aa][Mm][Ee])["'”’]?[ \t]*[:：=][ \t]*["'“‘]?(?<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{1,2})(?=[^가-힣]|$|님|씨|입니다|이고|이며|이라|이에요|예요|은|는|이|가|을|를|의|과|와|에게|께|귀하|외)/dg,
+      valid: validName,
+    },
+    {
+      label: "NAME", // "이름은 홍길동입니다"
+      pattern:
+        /(?:이름|성명|성함)(?:은|는)[ \t]+(?<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=입니다|이고|이며|이에요|예요|이라|님|씨|[.,\n]|$)/dg,
+      valid: validName,
+    },
+    {
+      label: "NAME", // "홍길동 과장님", "홍길동 씨"
+      pattern:
+        /(?<![가-힣])(?<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=[ \t]?(?:님|씨)(?![가-힣]{2})|[ \t]{0,2}(?:대표|이사|상무|전무|부장|차장|과장|대리|사원|주임|팀장|실장|본부장|점장|원장|교수|선생|변호사|세무사|회계사|간호사|기사|매니저|고객|회원|환자|학생|어르신)(?:님|$|[^가-힣]|[은는이가을를의께]))/dg,
+      valid: validName,
+    },
+    {
+      label: "NAME", // "홍길동 010-1234-5678"
+      pattern:
+        /(?<![가-힣])(?<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=[ \t,:\/(|]{1,3}(?:\+?82[- .]?(?:\(0\)|0)?|0)1[016789][- .]?[0-9]{3,4}[- .]?[0-9]{4}(?![0-9A-Za-z]))/dg,
+      valid: validName,
+    },
+    {
+      label: "ADDRESS", // 시·도나 시·군·구로 시작하고 도로명이나 동에 번지가 붙은 것
+      pattern:
+        /(?<![가-힣0-9])(?:(?:(?:서울(?:특별시|시)?|(?:부산|대구|인천|광주|대전|울산)(?:광역시|시)?|세종(?:특별자치시|시)?|경기도?|강원(?:특별자치도|도)?|충청[남북]도|충[남북]|전라[남북]도|전북(?:특별자치도)?|전남|경상[남북]도|경[남북]|제주(?:특별자치도|도)?)[ ]{1,2}(?:[가-힣]{1,4}[시군구][ ]{1,2}){0,2}|[가-힣]{1,4}[시군구][ ]{1,2}[가-힣]{1,4}[시군구][ ]{1,2})(?:[가-힣0-9]{1,6}[읍면][ ]{1,2})?(?:[가-힣0-9·]{1,12}(?:(?<!으)로|길)(?:[ ]?[0-9]{1,4}(?:번|[가-라])?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?|(?:[가-힣0-9]{1,8}[동리]|[가-힣]{1,4}[0-9]가)[ ](?:산[ ]?)?[0-9]{1,5}(?:-[0-9]{1,5})?(?:번지)?)|[가-힣]{1,4}[시군구][ ]{1,2}(?:[가-힣0-9]{1,6}[읍면][ ]{1,2})?[가-힣0-9·]{1,12}(?:(?<!으)로|길)(?:[ ]?[0-9]{1,4}(?:번|[가-라])?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?)(?![0-9]|[ ]?(?:개|명|회|시|분|월|일|원|년|배|차|건|주|위|단|등|점|초|억|만|천|%|번(?!지|길)))(?:,?[ ]?(?:\([가-힣0-9 ,]{1,30}\)|[가-힣A-Za-z0-9]{1,20}(?:아파트|빌딩|타워|빌라|오피스텔|맨션|상가|APT)|[0-9A-Za-z가-힣]{1,5}동(?![가-힣])|(?:지하[ ]?)?[BF]?[0-9]{1,4}(?:층|호|F))(?![0-9])){0,5}/g,
+      valid: validAddress,
+      key: addressKey,
+    },
+  ];
+
+  // WORD는 회사나 사용자가 정한 금칙어. 규칙이 아니라 설정에서 온다.
+  const LABELS = [...new Set(RULES.map((rule) => rule.label)), "WORD"];
+  const NAMES = {
+    PRIVATE_KEY: "개인키",
+    JWT: "JWT",
+    GITHUB_TOKEN: "GitHub 토큰",
+    AWS_KEY: "AWS 액세스 키 ID",
+    AWS_SECRET: "AWS 시크릿 액세스 키",
+    URL_PASSWORD: "접속 URL의 비밀번호",
+    EMAIL: "이메일",
+    RRN: "주민등록번호·외국인등록번호",
+    CARD: "카드번호",
+    BRN: "사업자등록번호",
+    ACCOUNT: "계좌번호",
+    PHONE: "전화번호",
+    NAME: "이름",
+    ADDRESS: "주소",
+    WORD: "금칙어",
+  };
+  const PRIORITY = Object.fromEntries(LABELS.map((label, i) => [label, i]));
+  const PLACEHOLDER = `<(?:${LABELS.join("|")})_[0-9]+>`;
+  const MARK = new RegExp(`(?<![0-9A-Za-z_])<?((?:${LABELS.join("|")})_[0-9]+)(?![0-9A-Za-z_])>?`, "g");
+  const IS_PLACEHOLDER = new RegExp(`^${PLACEHOLDER}$`);
+
+  // 대소문자는 구별하지 않는다. 영문·숫자로 시작하거나 끝나는 말은 다른 낱말의 일부이면 찾지 않는다.
+  function wordPattern(words) {
+    const parts = [...words]
+      .sort((a, b) => b.length - a.length)
+      .map(
+        (word) =>
+          (/^[0-9A-Za-z]/.test(word) ? "(?<![0-9A-Za-z])" : "") +
+          word.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") +
+          (/[0-9A-Za-z]$/.test(word) ? "(?![0-9A-Za-z])" : "")
+      );
+    return parts.length ? new RegExp(parts.join("|"), "gi") : null;
+  }
+
+  // 민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다. known은 앞에서 이미 이름으로 찾은 말.
+  function find(text, skip = [], words = [], known = []) {
+    const found = [];
+    for (const rule of RULES) {
+      if (skip.includes(rule.label)) continue;
+      for (const match of text.matchAll(rule.pattern)) {
+        const grouped = match.groups && match.groups.value !== undefined;
+        const value = grouped ? match.groups.value : match[0];
+        if (IS_PLACEHOLDER.test(value) || (rule.valid && !rule.valid(value))) continue;
+        const start = grouped ? match.indices.groups.value[0] : match.index;
+        found.push({
+          label: rule.label,
+          start,
+          end: start + value.length,
+          value,
+          key: rule.key ? rule.key(value) : value,
+        });
+      }
+    }
+    for (const f of tableValues(text)) if (!skip.includes(f.label)) found.push(f);
+    if (!skip.includes("NAME")) {
+      // 한 번 이름으로 찾은 말은 단서가 없는 곳에서도 찾는다.
+      const names = [...new Set([...found.filter((f) => f.label === "NAME").map((f) => f.key), ...known])]
+        .filter((name) => name.length > 2)
+        .slice(0, MAX_NAMES);
+      if (names.length) {
+        const again = new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|"), "g");
+        for (const m of text.matchAll(again)) {
+          found.push({ label: "NAME", start: m.index, end: m.index + m[0].length, value: m[0], key: m[0] });
+        }
+      }
+    }
+    const pattern = skip.includes("WORD") ? null : wordPattern(words);
+    if (pattern) {
+      // 이미 가린 <EMAIL_1> 안의 글자는 금칙어로 보지 않는다.
+      const marks = [...text.matchAll(new RegExp(PLACEHOLDER, "g"))].map((m) => [m.index, m.index + m[0].length]);
+      for (const match of text.matchAll(pattern)) {
+        const [start, end, value] = [match.index, match.index + match[0].length, match[0]];
+        if (marks.some(([a, b]) => a < end && start < b)) continue;
+        found.push({ label: "WORD", start, end, value, key: value.toLowerCase() });
+      }
+    }
+    found.sort((a, b) => a.start - b.start || PRIORITY[a.label] - PRIORITY[b.label]);
+    const result = [];
+    for (const f of found) {
+      const last = result[result.length - 1];
+      if (!last || f.start >= last.end) result.push(f);
+      else if (PRIORITY[f.label] < PRIORITY[last.label]) result[result.length - 1] = f;
+    }
+    return result;
+  }
+
+  // 같은 값에 같은 번호를 붙인다. 원본 값은 이 객체의 메모리에만 있다.
+  class Masker {
+    constructor(skip = [], words = []) {
+      this.skip = skip;
+      this.words = words;
+      this.names = new Map();
+      this.originals = new Map(); // 표시(EMAIL_1) → 처음 본 원래 값
+      this.reserved = new Set();
+    }
+
+    // 입력에 이미 있는 <EMAIL_1> 같은 표시와 번호가 겹치지 않게 한다.
+    reserve(text) {
+      for (const name of text.match(new RegExp(PLACEHOLDER, "g")) || []) this.reserved.add(name);
+    }
+
+    nameOf(finding) {
+      const key = `${finding.label}\u0000${finding.key}`;
+      if (!this.names.has(key)) {
+        let n = 1;
+        while (this.reserved.has(`<${finding.label}_${n}>`)) n += 1;
+        this.names.set(key, `<${finding.label}_${n}>`);
+        this.reserved.add(this.names.get(key));
+        this.originals.set(this.names.get(key).slice(1, -1), finding.value);
+      }
+      return this.names.get(key);
+    }
+
+    find(text) {
+      const known = [...this.originals].filter(([name]) => name.startsWith("NAME_")).map(([, value]) => value);
+      return find(text, this.skip, this.words, known);
+    }
+
+    // wants를 주면 그 조건에 맞는 것만 가린다.
+    mask(text, wants = () => true) {
+      this.reserve(text);
+      let out = "";
+      let pos = 0;
+      for (const f of this.find(text).filter(wants)) {
+        out += text.slice(pos, f.start) + this.nameOf(f);
+        pos = f.end;
+      }
+      return out + text.slice(pos);
+    }
+
+    // 이 객체가 가린 표시의 위치와 원래 값. AI의 답변에서는 꺾쇠가 사라지기도 해서 꺾쇠가 없어도 찾는다.
+    marks(text) {
+      const found = [];
+      for (const m of text.matchAll(MARK)) {
+        const value = this.originals.get(m[1]);
+        if (value !== undefined) found.push({ start: m.index, end: m.index + m[0].length, name: m[1], value });
+      }
+      return found;
+    }
+
+    restore(text) {
+      let out = "";
+      let pos = 0;
+      for (const m of this.marks(text)) {
+        out += text.slice(pos, m.start) + m.value;
+        pos = m.end;
+      }
+      return out + text.slice(pos);
+    }
+  }
+
+  // 관리자에게 보고할 때 쓰는, 일부만 보이는 값. 원본 전체는 어디에도 보내지 않는다.
+  function hint(label, value) {
+    const d = digits(value);
+    switch (label) {
+      case "PRIVATE_KEY":
+        return "(개인키)";
+      case "URL_PASSWORD":
+        return `(비밀번호 ${value.length}자)`;
+      case "EMAIL":
+        return `${value[0]}***${value.slice(value.indexOf("@"))}`;
+      case "RRN":
+        return `${d.slice(0, 6)}-${d[6]}******`;
+      case "CARD":
+        return `${d.slice(0, 4)}-****-****-${d.slice(-4)}`;
+      case "BRN":
+        return `${d.slice(0, 3)}-**-*****`;
+      case "ACCOUNT":
+        return `****${d.slice(-4)}`;
+      case "WORD":
+        return value[0] + "*".repeat(Math.min(value.length - 1, 8));
+      case "PHONE":
+        return `${/^02/.test(d) ? "02" : phoneKey(value).slice(0, 3)}-****-${d.slice(-4)}`;
+      case "NAME":
+        return value[0] + "**";
+      case "ADDRESS":
+        return value.slice(0, 2) + " ***"; // 시·도까지만
+      default:
+        return `${value.slice(0, 4)}…${value.slice(-4)}`;
+    }
+  }
+
+  const api = { LABELS, NAMES, find, Masker, hint };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.garigae = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
