@@ -15,6 +15,7 @@
   let actions = {}; // 종류마다 할 일. 설정을 읽기 전에는 모든 종류를 가린다.
   let files = "warn";
   let words = [];
+  let reporting = false; // 보고 주소가 있는지
   let busy = false; // 가리는 중에는 전송을 막는다.
   let ours = false; // 우리가 만든 붙여넣기 이벤트는 다시 검사하지 않는다.
   const approved = new Set(); // 물어봤을 때 "그대로 두기"를 고른 값. 이 탭에서만 기억한다.
@@ -28,6 +29,7 @@
       actions = s.actions;
       files = s.files;
       words = s.words;
+      reporting = Boolean(s.reportUrl);
     });
   refresh();
   chrome.storage.onChanged.addListener(refresh);
@@ -179,14 +181,10 @@
   // result: masked(가림), kept(직원이 그대로 두기를 고름), blocked(막음)
   function report(findings, result) {
     if (!findings.length) return;
-    chrome.runtime
-      .sendMessage({
-        type: "report",
-        site: location.hostname,
-        findings: findings.map((f) => ({ category: f.label, value: hint(f.label, f.value), result })),
-      })
-      .catch(() => {});
+    send(findings.map((f) => ({ category: f.label, value: hint(f.label, f.value), result })));
   }
+  const send = (findings) =>
+    chrome.runtime.sendMessage({ type: "report", site: location.hostname, findings }).catch(() => {});
 
   // 막힌 사람은 여러 번 눌러 본다. 같은 값은 10분에 한 번만 보고한다.
   const reported = new Map();
@@ -336,6 +334,11 @@
     true
   );
 
-  globalThis.garigaeFiles = { action: () => files };
+  globalThis.garigaeFiles = {
+    action: () => files,
+    reporting: () => reporting,
+    // result: kept(붙임), blocked(막음)
+    report: (count, result) => send([{ category: "FILE", value: `파일 ${count}개`, result }]),
+  };
   globalThis.garigaeRestore.start(masker, () => busy);
 })();

@@ -56,6 +56,9 @@ FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
 RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
+# 첨부 파일을 붙이거나 막은 보고의 종류. 찾은 민감정보가 아니므로 건수에 섞지 않고 따로 센다.
+FILE = "FILE"
+FILE_RESULTS = {"kept": "붙임", "blocked": "막음"}
 # 관리 화면에 로그인하는 사람의 역할. viewer는 현황과 보고서만 본다.
 ROLES = {"admin": "관리자", "viewer": "열람자"}
 USER_NAME = re.compile(r"[0-9A-Za-z가-힣._-]{1,30}\Z")
@@ -114,6 +117,8 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
         result = item.get("result", "masked")  # 예전 버전의 확장은 보내지 않는다. 그때는 모두 가렸다.
         if not isinstance(result, str) or result not in RESULT_NAMES:
             raise ValueError("처리 결과가 올바르지 않습니다")
+        if category == FILE and result not in FILE_RESULTS:
+            raise ValueError("첨부 파일의 처리 결과가 올바르지 않습니다")
         findings.append((category, _clean(item.get("value", ""), 100), result))
     return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings
 
@@ -284,7 +289,7 @@ class Store:
         with self.lock, self.db:
             self.db.execute(
                 "INSERT INTO policy_log VALUES (?, ?, ?)",
-                (int(time.time() if now is None else now), json.dumps(dict(policy["actions"], FILE=policy["files"])),
+                (int(time.time() if now is None else now), json.dumps(dict(policy["actions"], **{FILE: policy["files"]})),
                  len(policy["words"])),
             )
 
@@ -340,6 +345,7 @@ class Store:
         first = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
         since = int(first.timestamp())
         where, args = self._where(since, filters)
+        every, where = where, where + f" AND category != '{FILE}'"
         pii = "COALESCE(SUM(category IN (%s)), 0)" % ", ".join("'%s'" % label for label in PII)
 
         findings, personal, events, accounts = self._query(
@@ -371,11 +377,24 @@ class Store:
         def options(column: str) -> list:
             # 고른 값이 목록에서 사라지지 않도록, 자기 자신의 조건은 빼고 센다.
             w, a = self._where(since, filters, skip=column)
+            if column == "category":
+                w += f" AND category != '{FILE}'"
             return [r[0] for r in self._query(f"SELECT DISTINCT {column} FROM finding" + w + " ORDER BY 1", a)]
+
+        # 첨부 파일은 종류를 골라도 그대로 보여 준다.
+        w, a = self._where(since, filters, skip="category")
+        attached: Dict[str, dict] = {}
+        for name, result, count in self._query(
+                f"SELECT account, result, COUNT(*) FROM finding{w} AND category = '{FILE}' "
+                "GROUP BY 1, 2 ORDER BY 1", a):
+            attached.setdefault(name, dict.fromkeys(FILE_RESULTS, 0))[result] = count
 
         return {
             "days": days,
             "keepDays": self.keep_days,
+            "files": sorted((dict(counts, name=name) for name, counts in attached.items()),
+                            key=lambda row: -sum(row[r] for r in FILE_RESULTS)),
+            "rows": self._query("SELECT COUNT(*) FROM finding" + every, args)[0][0],
             "totals": {"findings": findings, "pii": personal, "events": events, "accounts": accounts},
             "daily": daily,
             "categories": ranked("category"),
@@ -439,6 +458,7 @@ class Store:
             (category, result): count for category, result, count in self._query(
                 "SELECT category, result, SUM(n)" + where + " GROUP BY 1, 2", days)
         }
+        files = {r: counts.pop((FILE, r), 0) for r in FILE_RESULTS}
         accounts = self._query("SELECT n FROM month_account WHERE month = ?", [month])
         before = self._query(
             "SELECT ts, actions, words FROM policy_log WHERE ts < ? ORDER BY ts DESC, rowid DESC LIMIT 1",
@@ -462,9 +482,10 @@ class Store:
                 for label in LABELS + extra
             ],
             "sites": [{"name": name, "count": count} for name, count in self._query(
-                "SELECT site, SUM(n)" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", days)],
+                "SELECT site, SUM(n)" + where + f" AND category != '{FILE}' GROUP BY 1 ORDER BY 2 DESC, 1", days)],
             "words": before[0][2] if before else 0,
-            "files": actions.get("FILE"),  # 이 기능이 없던 때의 기록에는 없다.
+            "fileCounts": files,
+            "files": actions.get(FILE),  # 이 기능이 없던 때의 기록에는 없다.
             "policyChanges": [row[0] for row in changes],
             # 이 날보다 앞의 기록은 없다. 서버를 늦게 설치했거나 보관 기간이 지나 지워졌다.
             "oldest": oldest,
@@ -905,7 +926,7 @@ class Handler(BaseHTTPRequestHandler):
         for sheet in ("theme", "wizard", "paper"):
             if "{{%s}}" % sheet in html:
                 html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
-        html = html.replace("{{names}}", json.dumps(NAMES, ensure_ascii=False))
+        html = html.replace("{{names}}", json.dumps(dict(NAMES, **{FILE: "첨부 파일"}), ensure_ascii=False))
         for key, value in (values or {}).items():
             html = html.replace("{{%s}}" % key, json.dumps(value))
         html = html.replace("{{nonce}}", nonce)
@@ -1086,7 +1107,8 @@ class Handler(BaseHTTPRequestHandler):
         rows = app.store.rows(since, filters)
         self._log("export", f"{self._range(days, filters)}, {len(rows)}건")
         return self._csv("garigae.csv", ["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리 결과"],
-                         [row[:-1] + (RESULT_NAMES.get(row[-1], row[-1]),) for row in rows])
+                         [row[:-1] + ((FILE_RESULTS if row[3] == FILE else RESULT_NAMES).get(row[-1], row[-1]),)
+                          for row in rows])
 
     def _csv(self, name: str, head: List[str], rows: List[tuple]) -> None:
         out = io.StringIO()

@@ -62,6 +62,7 @@
     <tfoot id="total"></tfoot>
   </table>
   <p class="small" id="policy"></p>
+  <p class="small" id="attached"></p>
 
   <div class="keep">
     <h2>3. 서비스별 건수</h2>
@@ -142,8 +143,8 @@ function render(data) {
   const end = iso(new Date(y, m, 0));
   const last = end < today ? end : today;
   $("files").textContent = "첨부 파일과 이미지의 내용" + ({
-    warn: " (검사하지 못하므로 붙이기 전에 직원에게 확인을 받습니다. 건수는 세지 않습니다)",
-    block: " (검사하지 못하므로 붙이지 못하게 막습니다. 건수는 세지 않습니다)",
+    warn: " (검사하지 못하므로 붙이기 전에 직원에게 확인을 받습니다. 붙인 횟수만 셉니다)",
+    block: " (검사하지 못하므로 붙이지 못하게 막습니다. 막은 횟수만 셉니다)",
   }[data.files] || "");
   if (document.activeElement !== $("company")) $("company").value = data.company;
   $("company").disabled = !data.admin;
@@ -169,6 +170,10 @@ function render(data) {
   $("policy").textContent = "처리 방법은 이 기간의 마지막 날 기준입니다. "
     + (data.words ? `회사가 정한 금칙어는 ${fmt(data.words)}개입니다. ` : "회사가 정한 금칙어는 없습니다. ")
     + (data.policyChanges.length ? "처리 방법이나 금칙어를 바꾼 날: " + data.policyChanges.map((d) => korean(d).slice(6)).join(", ") : "이 기간에 처리 방법을 바꾸지 않았습니다.");
+  const f = data.fileCounts;
+  $("attached").hidden = !data.files && !f.kept && !f.blocked;
+  $("attached").textContent = `첨부 파일(위의 건수에 넣지 않음): ${data.files ? { warn: "물어보기", block: "막기", allow: "묻지 않음" }[data.files] + ". " : ""}`
+    + (data.files === "allow" && !f.kept && !f.blocked ? "횟수를 세지 않았습니다." : `붙임 ${fmt(f.kept)}번, 막음 ${fmt(f.blocked)}번.`);
   $("sites").replaceChildren(...(data.sites.length
     ? data.sites.map((s) => row([[s.name || "(알 수 없음)"], [fmt(s.count), "num"]]))
     : [row([["없음"], ["0", "num"]])]));

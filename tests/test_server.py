@@ -655,6 +655,33 @@ class Files(Http):
         month = datetime.now().strftime("%Y-%m")
         self.assertEqual(json.loads(self.request("/api/monthly?month=" + month)[2])["files"], "block")
 
+    def attach(self, account, result="kept", value="파일 2개"):
+        return self.report(dict(REPORT, account=account, findings=[{"category": "FILE", "value": value, "result": result}]))
+
+    def test_attachments_are_counted_apart(self):
+        self.report()
+        for account, result in (("kim", "kept"), ("kim", "blocked"), ("lee", "kept"), ("kim", "kept")):
+            self.assertEqual(self.attach(account, result), 204)
+        self.login()
+        d = self.data()
+        self.assertEqual((d["totals"]["findings"], d["totals"]["events"], d["totals"]["accounts"], d["rows"]), (2, 1, 1, 6))
+        self.assertEqual(d["files"], [{"kept": 2, "blocked": 1, "name": "kim"}, {"kept": 1, "blocked": 0, "name": "lee"}])
+        self.assertEqual(sum(day["count"] for day in d["daily"]), 2)
+        self.assertNotIn("FILE", d["options"]["category"] + [c["name"] for c in d["categories"]])
+        self.assertIn("lee", d["options"]["account"])
+        self.assertEqual(d["recent"][0]["category"], "FILE")
+        d = self.data("?days=7&account=lee&category=PHONE")
+        self.assertEqual(([f["name"] for f in d["files"]], d["recent"], d["rows"]), (["lee"], [], 0))
+        text = self.request("/export.csv?days=7")[2].decode("utf-8-sig")
+        self.assertEqual((text.count("붙임"), text.count("파일 2개")), (3, 4))
+        m = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
+        self.assertEqual(m["fileCounts"], {"kept": 3, "blocked": 1})
+        self.assertEqual((sum(m["totals"].values()), sum(s["count"] for s in m["sites"])), (2, 2))
+        self.assertNotIn("FILE", [c["name"] for c in m["categories"]])
+
+    def test_attachments_are_never_masked(self):
+        self.assertEqual(self.attach("kim", "masked"), 400)
+
     def test_old_policy_asks(self):
         self.app.settings["policy"] = {"actions": {"PHONE": "block"}, "words": []}
         self.assertEqual((self.app.policy["files"], self.app.policy["actions"]["PHONE"]), ("warn", "block"))

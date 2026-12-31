@@ -1,9 +1,9 @@
 // 첨부 파일은 내용을 검사하지 못한다. 그래서 사이트가 파일을 받기 전에 붙들어 두고, 정책대로 묻거나 막는다.
-// 파일을 붙였는지는 어디에도 보고하지 않는다.
+// 보고 주소가 있으면 붙이거나 막은 사실과 파일 수만 보고한다. 이름과 내용은 보내지 않는다.
 (() => {
   "use strict";
   const ui = globalThis.garigaeUi;
-  const { action } = globalThis.garigaeFiles;
+  const { action, reporting, report } = globalThis.garigaeFiles;
   const EDITOR = 'textarea, [contenteditable]:not([contenteditable="false"])';
   const held = new WeakSet(); // 파일을 비운 입력칸. 뒤따르는 change도 사이트에 보이지 않게 한다.
 
@@ -12,9 +12,19 @@
     event.stopImmediatePropagation();
   }
 
+  // 막힌 사람은 여러 번 해 본다. 같은 파일은 10분에 한 번만 보고한다.
+  const reported = new Map();
+  function reportBlocked(files) {
+    const id = files.map((file) => `${file.name}/${file.size}`).join("\n");
+    if (Date.now() - (reported.get(id) || -Infinity) < 600000) return;
+    reported.set(id, Date.now());
+    report(files.length, "blocked");
+  }
+
   // 붙여도 되면 true
   async function allowed(files) {
     if (action() === "block") {
+      reportBlocked(files);
       ui.toast("garigae: 회사 정책에 따라 파일을 붙일 수 없습니다.\n필요한 내용은 글로 옮겨 적으세요. 글은 민감정보를 가려서 보냅니다.", true);
       return false;
     }
@@ -22,9 +32,11 @@
     const choice = await ui.ask(
       "이 파일을 AI에 보낼까요?",
       [files.length > 5 ? `${names} 외 ${files.length - 5}개` : names,
-        "파일의 내용은 검사하지 못합니다. 개인정보나 회사 기밀이 없는지 직접 확인하세요."],
+        "파일의 내용은 검사하지 못합니다. 개인정보나 회사 기밀이 없는지 직접 확인하세요.",
+        ...(reporting() ? ["붙이면 그 사실과 파일 수를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : [])],
       [[null, "붙이지 않기"], ["attach", "확인했음, 붙이기"]]
     );
+    if (choice === "attach") report(files.length, "kept");
     return choice === "attach";
   }
 

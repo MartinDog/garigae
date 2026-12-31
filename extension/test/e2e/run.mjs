@@ -232,6 +232,8 @@ const tests = {
   },
 
   async "첨부 파일은 정책대로 묻거나 막는다"(kind) {
+    reports.length = 0;
+    await configure({ account: "kim", reportUrl });
     const { page, state } = await open(kind);
     const cdp = await context.newCDPSession(page);
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "garigae-file-")), "list.csv");
@@ -281,6 +283,10 @@ const tests = {
       await page.keyboard.press("Enter");
       assert.deepStrictEqual(await got(), [name], `${name}: 붙이기`);
     }
+    // 붙이지 않은 것은 보고하지 않고, 붙인 것은 파일 수만 보고한다.
+    const sent = () => reports.splice(0).flatMap((r) => JSON.parse(r).findings);
+    assert.ok(!reports.join().includes("list"), "파일 이름을 보내지 않는다");
+    assert.deepStrictEqual(sent(), Array(4).fill({ category: "FILE", value: "파일 1개", result: "kept" }));
     assert.strictEqual(await page.evaluate(() => window.drops), 2, "취소해도 놓기가 끝난 것을 알린다");
 
     // 엑셀에서 복사한 셀처럼 글과 그림이 함께 있으면 글만 넣는다.
@@ -301,12 +307,18 @@ const tests = {
       assert.ok(!(await asking()));
       assert.ok(await page.evaluate(() => Boolean(document.getElementById("garigae-toast"))), `${name}: 막았다고 알린다`);
     }
+    const blocked = sent().filter((f) => f.category === "FILE"); // 앞에서 붙여넣은 전화번호의 보고도 있다.
+    assert.ok(blocked.length >= 1 && blocked.length <= 4 && blocked.every((f) => f.result === "blocked"), JSON.stringify(blocked));
+    await ways.input();
+    await page.waitForTimeout(200);
+    assert.deepStrictEqual(sent(), [], "같은 파일을 또 막아도 보고는 한 번");
     await configure({ files: "allow" });
     await page.waitForTimeout(200);
     for (const [name, add] of Object.entries(ways)) {
       await add();
       assert.deepStrictEqual(await got(), [name], `${name}: 묻지 않음`);
     }
+    assert.deepStrictEqual(sent(), [], "묻지 않으면 보고하지 않는다");
   },
 
   async "답변의 표시를 원래 값으로 복사한다"(kind) {

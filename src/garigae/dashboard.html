@@ -183,6 +183,11 @@
     </div>
 
     <section class="card">
+      <div class="head"><div><h2>첨부 파일</h2><p class="note">붙이거나 막은 횟수입니다. 파일의 이름과 내용은 받지 않습니다. 위의 건수에는 넣지 않습니다.</p></div></div>
+      <div class="tablewrap" id="files"></div>
+    </section>
+
+    <section class="card">
       <div class="head"><div><h2>최근 내역</h2><p class="note" id="recent-note"></p></div></div>
       <div class="tablewrap" id="recent"></div>
     </section>
@@ -203,6 +208,7 @@
 // 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
 const NAMES = {{names}};
 const RESULTS = { masked: "가림", kept: "그대로 둠", blocked: "막음" };
+const FILE_RESULTS = { kept: "붙임", blocked: "막음" };
 const GROUPS = { pii: "개인·사업자 정보", key: "키·비밀번호·금칙어" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
@@ -550,7 +556,7 @@ function renderRanked(id, key, items) {
 const PII = ["EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE"];
 function renderRecent() {
   const shown = data.recent.length;
-  const total = data.totals.findings;
+  const total = data.rows; // 첨부 파일도 들어 있다.
   $("recent-note").textContent = total > shown
     ? `${fmt(total)}건 중 최근 ${fmt(shown)}건입니다. 전체는 CSV로 내려받으세요.`
     : `${fmt(total)}건`;
@@ -563,11 +569,22 @@ function renderRecent() {
     el("td", {}, r.time),
     el("td", {}, label("account", r.account)),
     el("td", {}, label("site", r.site)),
-    el("td", {}, el("span", { className: "dot " + (PII.includes(r.category) ? "pii" : "key") }), label("category", r.category)),
+    el("td", {}, ...(r.category === "FILE" ? [] : [el("span", { className: "dot " + (PII.includes(r.category) ? "pii" : "key") })]), label("category", r.category)),
     el("td", { className: "wide", title: r.value }, r.value),
-    el("td", {}, RESULTS[r.result] || r.result),
+    el("td", {}, (r.category === "FILE" ? FILE_RESULTS : RESULTS)[r.result] || r.result),
     el("td", {}, r.ip)));
   $("recent").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
+}
+
+function renderFiles() {
+  if (!data.files.length) return $("files").replaceChildren(el("p", { className: "empty" }, "이 기간에 붙이거나 막은 파일이 없습니다."));
+  const sum = (key) => data.files.reduce((n, row) => n + row[key], 0);
+  const line = (name, row) => el("tr", {}, el("td", {}, name),
+    el("td", { className: "num" }, fmt(row.kept) + "번"), el("td", { className: "num" }, fmt(row.blocked) + "번"));
+  $("files").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ...["계정", "붙임", "막음"].map((t, i) => el("th", { className: i ? "num" : "" }, t)))),
+    el("tbody", {}, line("모두", { kept: sum("kept"), blocked: sum("blocked") }),
+      ...data.files.map((row) => line(label("account", row.name), row)))));
 }
 
 function render() {
@@ -582,6 +599,7 @@ function render() {
   renderRanked("by-category", "category", data.categories);
   renderRanked("by-account", "account", data.accounts);
   renderRanked("by-site", "site", data.sites);
+  renderFiles();
   renderRecent();
 
   $("to-policy").hidden = !data.admin;
