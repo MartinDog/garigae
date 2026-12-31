@@ -55,6 +55,13 @@
     const kinds = [/[A-Za-z]/, /[0-9]/, /[^A-Za-z0-9_.-]/].filter((kind) => kind.test(value)).length;
     return kinds >= 2;
   }
+  // "API 키:" 같은 말 뒤에 온 것이 실제 키처럼 보이는지. 글자와 숫자가 섞인 긴 덩어리가 있어야 한다.
+  // expires_in_3600, user_session_token_v2 같은 이름과 파일 이름은 덩어리마다 글자뿐이거나 숫자뿐이어서 빠진다.
+  const mixed = (value) => /[0-9]/.test(value) && /[A-Za-z]/.test(value);
+  function keyLike(value) {
+    if (/^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(value)) return true;
+    return value.split(/[_.+/=%-]+/).some((part) => part.length >= 12 && mixed(part));
+  }
   const PASSPORT_CELL = /^(?:[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})$/;
   const PASSPORT_HEADS = new Set("여권번호 여권 passport passportno passportnumber".split(" "));
 
@@ -182,12 +189,26 @@
     {
       label: "API_KEY", // OpenAI·Anthropic(sk-), Google(AIza), Slack(xox), Hugging Face(hf_), Stripe, GitLab
       pattern:
-        /(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|[sr]k_live_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
-      valid: (value) => /[0-9]/.test(value) && /[A-Za-z]/.test(value),
+        /(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+      valid: mixed,
+    },
+    {
+      // Groq, Perplexity, xAI, NVIDIA, Tavily, Replicate, npm, Figma, Notion, Linear, Docker, Shopify, DigitalOcean,
+      // Google OAuth, SendGrid, PyPI, Postman, 텔레그램 봇. 길이는 넉넉히 잡고 글자와 숫자가 섞인 것만 본다.
+      label: "API_KEY",
+      pattern:
+        /(?<![A-Za-z0-9_-])(?:(?:gsk_|pplx-|xai-|nvapi-|tvly-|r8_|npm_|figd_|ntn_|lin_api_|dckr_pat_|shpat_|dop_v1_|ya29\.|GOCSPX-)[A-Za-z0-9_-]{24,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}|pypi-AgEI[A-Za-z0-9_-]{50,}|PMAK-[a-f0-9]{24}-[a-f0-9]{34}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?![A-Za-z0-9_-])/g,
+      valid: mixed,
     },
     {
       label: "API_KEY", // HTTP 헤더의 인증 토큰
       pattern: /authorization["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?:bearer|basic|token)[ \t]{1,3}(?<value>[A-Za-z0-9._~+/=-]{8,512})/dgi,
+    },
+    {
+      label: "API_KEY", // 문장으로 적은 키. "API 키: ...", "토큰은 ...", "인증키 ...", "Client Secret: ..."
+      pattern:
+        /(?:api[ _-]?(?:key|키)|(?:secret|시크릿|비밀|인증|서비스|service|access|액세스|엑세스)[ _-]?(?:key|키)|client[ _-]?secret|클라이언트[ ]?시크릿|token|토큰)(?:[은는이가을를도]|[ \t]?값[은는이]?)?[ \t]{0,3}[:=]?[ \t]{0,3}["'`]?(?<value>[A-Za-z0-9][A-Za-z0-9_.+/=%-]{14,254}[A-Za-z0-9=])(?![A-Za-z0-9_+/=%([{<$@:\\-])/dgi,
+      valid: keyLike,
     },
     {
       label: "URL_PASSWORD",

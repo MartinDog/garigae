@@ -13,7 +13,11 @@
 주소: 서울시 강남구 테헤란로 123, 4층
 환불 계좌: 국민은행 123456-04-123456
 
-홍길동 고객님이 배송이 늦어 화가 많이 나셨어.`;
+홍길동 고객님이 배송이 늦어 화가 많이 나셨어.
+
+그리고 주문 조회가 안 되는데 설정도 같이 봐 줘.
+API 키: ${"sk-" + "proj-" + "a1B2c3D4".repeat(6)}
+DB_PASSWORD=Gildong!2024`;
 
   function el(tag, text, className) {
     const node = document.createElement(tag);

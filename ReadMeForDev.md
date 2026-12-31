@@ -330,7 +330,7 @@ $ garigae config --unword "프로젝트 가온" # 금칙어 삭제
 | `GITHUB_TOKEN` | GitHub 토큰 | `ghp_...`, `github_pat_...` |
 | `AWS_KEY` | AWS 액세스 키 ID | `AKIA...` |
 | `AWS_SECRET` | AWS 시크릿 액세스 키 | `aws_secret_access_key = ...` |
-| `API_KEY` | OpenAI·Anthropic·Google·Slack·Hugging Face·Stripe·GitLab 키, HTTP 헤더의 인증 토큰 | `sk-...`, `Authorization: Bearer ...` |
+| `API_KEY` | OpenAI·Anthropic·Google·Slack·Hugging Face·Stripe·GitLab·Groq·Perplexity·xAI·NVIDIA·SendGrid·npm 등의 키, HTTP 헤더의 인증 토큰, "API 키:", "토큰은", "인증키", "Client Secret" 같은 말 뒤에 온 16자 이상의 키(글자와 숫자가 섞인 것) | `sk-...`, `Authorization: Bearer ...`, `API 키: a1B2...` |
 | `URL_PASSWORD` | 접속 URL의 비밀번호 | `postgres://app:비밀번호@db/x` |
 | `PASSWORD` | 설정이나 코드에서 이름이 붙은 비밀번호·비밀값 | `DB_PASSWORD=...`, `"password": "..."`, `비밀번호: ...` |
 | `EMAIL` | 이메일 | `kim@example.com` |

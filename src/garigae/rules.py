@@ -89,6 +89,19 @@ def _valid_api_key(value: str) -> bool:
     return bool(re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value))
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _key_like(value: str) -> bool:
+    """ "API 키:" 같은 말 뒤에 온 것이 실제 키처럼 보이는지. 글자와 숫자가 섞인 긴 덩어리가 있어야 한다.
+
+    expires_in_3600, user_session_token_v2 같은 이름과 파일 이름은 덩어리마다 글자뿐이거나 숫자뿐이어서 빠진다.
+    """
+    if _UUID.fullmatch(value):
+        return True
+    return any(len(part) >= 12 and _valid_api_key(part) for part in re.split(r"[_.+/=%-]+", value))
+
+
 # 계좌번호는 앞뒤에 은행 이름이나 "계좌" 같은 말이 있을 때만 찾는다.
 _BANKS = (
     "국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|"
@@ -227,7 +240,18 @@ RULES = [
         "API_KEY",
         re.compile(
             r"(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}"
-            r"|hf_[A-Za-z0-9]{30,}|[sr]k_live_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])"
+            r"|hf_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])"
+        ),
+        valid=_valid_api_key,
+    ),
+    # Groq, Perplexity, xAI, NVIDIA, Tavily, Replicate, npm, Figma, Notion, Linear, Docker, Shopify, DigitalOcean,
+    # Google OAuth, SendGrid, PyPI, Postman, 텔레그램 봇. 길이는 넉넉히 잡고 글자와 숫자가 섞인 것만 본다.
+    Rule(
+        "API_KEY",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?:(?:gsk_|pplx-|xai-|nvapi-|tvly-|r8_|npm_|figd_|ntn_|lin_api_|dckr_pat_|shpat_|dop_v1_"
+            r"|ya29\.|GOCSPX-)[A-Za-z0-9_-]{24,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}|pypi-AgEI[A-Za-z0-9_-]{50,}"
+            r"|PMAK-[a-f0-9]{24}-[a-f0-9]{34}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?![A-Za-z0-9_-])"
         ),
         valid=_valid_api_key,
     ),
@@ -239,6 +263,18 @@ RULES = [
             r"(?P<value>[A-Za-z0-9._~+/=-]{8,512})",
             re.IGNORECASE,
         ),
+    ),
+    # 문장으로 적은 키. "API 키: ...", "토큰은 ...", "인증키 ...", "Client Secret: ..."
+    Rule(
+        "API_KEY",
+        re.compile(
+            r"(?:api[ _-]?(?:key|키)|(?:secret|시크릿|비밀|인증|서비스|service|access|액세스|엑세스)[ _-]?(?:key|키)"
+            r"|client[ _-]?secret|클라이언트[ ]?시크릿|token|토큰)"
+            r"(?:[은는이가을를도]|[ \t]?값[은는이]?)?[ \t]{0,3}[:=]?[ \t]{0,3}[\"'`]?"
+            r"(?P<value>[A-Za-z0-9][A-Za-z0-9_.+/=%-]{14,254}[A-Za-z0-9=])(?![A-Za-z0-9_+/=%(\[{<$@:\\-])",
+            re.IGNORECASE,
+        ),
+        valid=_key_like,
     ),
     Rule(
         "URL_PASSWORD",

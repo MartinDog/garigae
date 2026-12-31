@@ -23,6 +23,13 @@ const TOKENS = {
   GOOGLE: "AI" + "za" + "SyA1b2C3d" + "4E5f6G7h8".repeat(2) + "I9j0K1l2",
   SLACK: "xo" + "xb-" + "123456789012-" + "abcdefghijkl",
   HF: "hf" + "_" + "a1B2c3D4".repeat(4),
+  PLAIN: "a1B2c3D4".repeat(4),
+  HEX: "0a1b2c3d".repeat(4),
+  GROQ: "gs" + "k_" + "a1B2c3D4".repeat(6),
+  NPM: "np" + "m_" + "a1B2c3D4".repeat(4) + "e5F6",
+  SENDGRID: "S" + "G." + "a1B2c3D4".repeat(2) + "e5F6g7" + "." + "a1B2c3D4".repeat(5) + "e5F",
+  TELEGRAM: "123456789" + ":A" + "A" + "a1B2c3D4".repeat(4) + "e",
+  STRIPE_TEST: "sk" + "_te" + "st_" + "a1B2c3D4".repeat(3),
 };
 const fill = (text) => text.replace(/\{([A-Z_]+)\}/g, (_, name) => TOKENS[name]);
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "../../tests/cases.json"), "utf8"));
