@@ -8,7 +8,7 @@ version = "0.3.0"
 description = "Mask secrets and Korean PII (API keys, tokens, RRN, phone, card numbers) before pasting logs into AI chatbots. A small DLP for AI use: CLI, Claude Code plugin, browser extension and a report dashboard."
 readme = "README.md"
 requires-python = ">=3.9"
-license = "Apache-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
 keywords = [
