@@ -41,8 +41,6 @@ MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
 RECENT = 200
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{0,31}\Z")
-# 현황판은 종류를 개인·사업자 정보와 나머지의 두 묶음으로 나눠 색을 칠한다.
-PII = ("EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE", "NAME", "ADDRESS")
 # 이만큼 접속하지 않은 계정은 확장이 꺼졌거나 지워졌을 수 있다고 알린다.
 QUIET_DAYS = 7
 # 화면에 보여 줄 이름. 확장의 rules.js와 같다.
@@ -170,6 +168,12 @@ def extension_zip(report_url: str, account: str) -> bytes:
             json.dumps({"reportUrl": report_url, "account": account}, ensure_ascii=False, indent=2) + "\n",
         )
     return out.getvalue()
+
+
+def span(days: int, end: Optional[date], now: datetime) -> Tuple[datetime, Optional[int]]:
+    """처음 날의 0시와, 끝나는 시각(지금까지면 None)."""
+    last = datetime(end.year, end.month, end.day) if end else now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return last - timedelta(days=days - 1), int((last + timedelta(days=1)).timestamp()) if end else None
 
 
 class Store:
@@ -329,8 +333,12 @@ class Store:
             "SELECT 1 FROM finding WHERE account = ? AND ts >= ? LIMIT 1", [account, since]
         ))
 
-    def _where(self, since: int, filters: Dict[str, str], skip: str = "") -> Tuple[str, list]:
+    def _where(self, since: int, filters: Dict[str, str], skip: str = "",
+               until: Optional[int] = None) -> Tuple[str, list]:
         clauses, args = ["ts >= ?"], [since]
+        if until is not None:
+            clauses.append("ts < ?")
+            args.append(until)
         for column in ("account", "category", "site"):
             if column in filters and column != skip:
                 clauses.append(f"{column} = ?")
@@ -341,8 +349,8 @@ class Store:
         with self.lock:
             return self.db.execute(sql, args).fetchall()
 
-    def rows(self, since: int, filters: Dict[str, str], limit: int = -1) -> list:
-        where, args = self._where(since, filters)
+    def rows(self, since: int, filters: Dict[str, str], limit: int = -1, until: Optional[int] = None) -> list:
+        where, args = self._where(since, filters, until=until)
         return self._query(
             "SELECT strftime('%Y-%m-%d %H:%M', ts, 'unixepoch', 'localtime'), "
             "account, site, category, value, ip, result FROM finding"
@@ -350,23 +358,27 @@ class Store:
             args + [limit],
         )
 
-    def summary(self, days: int, filters: Dict[str, str], now: Optional[datetime] = None) -> dict:
-        """날짜는 서버 PC의 시간대로 나눈다. pii는 그중 개인정보의 건수다."""
-        now = now or datetime.now()
-        first = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        since = int(first.timestamp())
-        where, args = self._where(since, filters)
-        every, where = where, where + f" AND category != '{FILE}'"
-        pii = "COALESCE(SUM(category IN (%s)), 0)" % ", ".join("'%s'" % label for label in PII)
+    def summary(self, days: int, filters: Dict[str, str], now: Optional[datetime] = None,
+                end: Optional[date] = None) -> dict:
+        """end까지(없으면 오늘까지) days일의 집계. 날짜는 서버 PC의 시간대로 나눈다.
 
-        findings, personal, events, accounts = self._query(
-            f"SELECT COUNT(*), {pii}, COUNT(DISTINCT event), COUNT(DISTINCT account) FROM finding"
+        handled는 가리거나 막은 건수다.
+        """
+        now = now or datetime.now()
+        first, until = span(days, end, now)
+        since = int(first.timestamp())
+        where, args = self._where(since, filters, until=until)
+        every, where = where, where + f" AND category != '{FILE}'"
+        handled = "COALESCE(SUM(result IN ('masked', 'blocked')), 0)"
+
+        findings, done, events, accounts = self._query(
+            f"SELECT COUNT(*), {handled}, COUNT(DISTINCT event), COUNT(DISTINCT account) FROM finding"
             + where,
             args,
         )[0]
         counts = {
-            day: (count, p) for day, count, p in self._query(
-                f"SELECT date(ts, 'unixepoch', 'localtime'), COUNT(*), {pii} FROM finding"
+            day: (count, h) for day, count, h in self._query(
+                f"SELECT date(ts, 'unixepoch', 'localtime'), COUNT(*), {handled} FROM finding"
                 + where + " GROUP BY 1",
                 args,
             )
@@ -374,26 +386,36 @@ class Store:
         daily = []
         for i in range(days):
             day = (first + timedelta(days=i)).strftime("%Y-%m-%d")
-            count, p = counts.get(day, (0, 0))
-            daily.append({"day": day, "count": count, "pii": p})
+            count, h = counts.get(day, (0, 0))
+            daily.append({"day": day, "count": count, "handled": h})
+
+        def total(start: datetime, stop: datetime) -> tuple:
+            w, a = self._where(int(start.timestamp()), filters, until=int(stop.timestamp()))
+            return self._query(f"SELECT COUNT(*), {handled} FROM finding{w} AND category != '{FILE}'", a)[0]
+
+        # 바로 앞의 같은 기간과 견준다. 그 기간의 자료가 처음부터 다 남아 있을 때만 의미가 있다.
+        ago = timedelta(days=days)
+        before = None
+        oldest = self._query("SELECT MIN(day) FROM (SELECT day FROM stat UNION SELECT day FROM active)", [])[0][0]
+        kept = self.keep_days == 0 or first - ago >= now - timedelta(days=self.keep_days)
+        if kept and oldest and oldest <= (first - ago).strftime("%Y-%m-%d"):
+            count, h = total(first - ago, first if end else now - ago)
+            before = {"findings": count, "handled": h}
 
         def ranked(column: str) -> list:
             rows = self._query(
-                f"SELECT {column}, COUNT(*), {pii} FROM finding" + where
-                + " GROUP BY 1 ORDER BY 2 DESC, 1",
-                args,
-            )
-            return [{"name": name, "count": count, "pii": p} for name, count, p in rows]
+                f"SELECT {column}, COUNT(*) FROM finding" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", args)
+            return [{"name": name, "count": count} for name, count in rows]
 
         def options(column: str) -> list:
             # 고른 값이 목록에서 사라지지 않도록, 자기 자신의 조건은 빼고 센다.
-            w, a = self._where(since, filters, skip=column)
+            w, a = self._where(since, filters, skip=column, until=until)
             if column == "category":
                 w += f" AND category != '{FILE}'"
             return [r[0] for r in self._query(f"SELECT DISTINCT {column} FROM finding" + w + " ORDER BY 1", a)]
 
         # 첨부 파일은 종류를 골라도 그대로 보여 준다.
-        w, a = self._where(since, filters, skip="category")
+        w, a = self._where(since, filters, skip="category", until=until)
         attached: Dict[str, dict] = {}
         for name, result, count in self._query(
                 f"SELECT account, result, COUNT(*) FROM finding{w} AND category = '{FILE}' "
@@ -406,7 +428,9 @@ class Store:
             "files": sorted((dict(counts, name=name) for name, counts in attached.items()),
                             key=lambda row: -sum(row[r] for r in FILE_RESULTS)),
             "rows": self._query("SELECT COUNT(*) FROM finding" + every, args)[0][0],
-            "totals": {"findings": findings, "pii": personal, "events": events, "accounts": accounts},
+            "totals": {"findings": findings, "handled": done, "events": events, "accounts": accounts},
+            "today": total(now.replace(hour=0, minute=0, second=0, microsecond=0), now + timedelta(days=1))[0],
+            "before": before,
             "daily": daily,
             "categories": ranked("category"),
             "accounts": ranked("account"),
@@ -418,7 +442,7 @@ class Store:
             },
             "recent": [
                 dict(zip(("time", "account", "site", "category", "value", "ip", "result"), row))
-                for row in self.rows(since, filters, RECENT)
+                for row in self.rows(since, filters, RECENT, until)
             ],
         }
 
@@ -934,21 +958,45 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(16)
         html = (PAGES / name).read_text("utf-8")
         # 현황판과 로그인은 theme, 마법사는 wizard, 인쇄할 문서는 paper를 쓴다.
-        for sheet in ("theme", "wizard", "paper"):
+        for sheet in ("theme", "wizard", "paper", "shell"):
             if "{{%s}}" % sheet in html:
                 html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
+        html = html.replace("{{side}}", (PAGES / "shell.html").read_text("utf-8"))
         if "{{mark}}" in html:
             mark = base64.b64encode((PAGES / "mark.png").read_bytes()).decode()
             html = html.replace("{{mark}}", "data:image/png;base64," + mark)
         html = html.replace("{{names}}", json.dumps(dict(NAMES, **{FILE: "첨부 파일"}), ensure_ascii=False))
-        for key, value in (values or {}).items():
-            html = html.replace("{{%s}}" % key, json.dumps(value))
         html = html.replace("{{nonce}}", nonce)
+        for key, value in (values or {}).items():
+            # 스크립트 안에 넣으므로 </script>로 빠져나가지 못하게 한다.
+            html = html.replace("{{%s}}" % key, json.dumps(value).replace("<", "\\u003c"))
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
             "Content-Security-Policy":
                 f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:; "
                 f"connect-src 'self' {connect}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         })
+
+    def _inside(self, name: str) -> None:
+        """로그인한 뒤의 화면. 왼쪽 메뉴에 쓸 값을 함께 넣는다."""
+        self._page(name, values={"me": {
+            "user": self._session()["user"], "admin": self._is_admin(),
+            "company": self.app.company, "version": __version__,
+        }})
+
+    def _alerts(self) -> List[dict]:
+        """위쪽의 종에 띄울 알림."""
+        app = self.app
+        alerts = []
+        quiet = sum(d["days"] >= QUIET_DAYS for d in app.store.devices())
+        if quiet:
+            alerts.append({"text": f"{QUIET_DAYS}일 넘게 접속하지 않은 계정이 {quiet}개 있습니다. 확장이 꺼졌을 수 있습니다.",
+                           "href": "/#extension"})
+        if self._is_admin():
+            if app.backup_error:
+                alerts.append({"text": app.backup_error, "href": "/admin#system"})
+            if app.scheme != "https" and app.host not in LOCAL_HOSTS:
+                alerts.append({"text": "통신이 암호화되지 않습니다. HTTPS를 켜세요.", "href": "/admin#system"})
+        return alerts
 
     def _token(self) -> str:
         cookie = SimpleCookie()
@@ -1022,13 +1070,23 @@ class Handler(BaseHTTPRequestHandler):
                               {"Content-Disposition": 'attachment; filename="garigae-extension.zip"'})
         return self._send(404, b"not found")
 
-    def _filters(self, query: Dict[str, List[str]]) -> Tuple[int, Dict[str, str]]:
+    def _filters(self, query: Dict[str, List[str]]) -> Tuple[int, Dict[str, str], Optional[date]]:
+        """기간(날수), 조건, 끝나는 날(오늘까지면 None). 기간은 days나 from·to로 정한다."""
+        filters = {k: query[k][0] for k in ("account", "category", "site") if k in query}
         try:
             days = int(query.get("days", ["30"])[0])
         except ValueError:
             days = 30
-        filters = {k: query[k][0] for k in ("account", "category", "site") if k in query}
-        return min(max(days, 1), 366), filters
+        end = None
+        if "from" in query and "to" in query:
+            try:
+                start, stop = (date.fromisoformat(query[k][0]) for k in ("from", "to"))
+                stop = min(stop, date.today())
+                if start <= stop:
+                    days, end = (stop - start).days + 1, stop if stop < date.today() else None
+            except ValueError:
+                pass
+        return min(max(days, 1), 366), filters, end
 
     def do_GET(self):  # noqa: N802
         app = self.app
@@ -1072,15 +1130,15 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             if not app.configured:
                 return self._redirect("/setup")
-            return self._page("dashboard.html") if self._signed_in() else self._redirect("/login")
+            return self._inside("dashboard.html") if self._signed_in() else self._redirect("/login")
         if url.path in ("/policy", "/monthly", "/notice", "/admin"):
             if not self._signed_in():
                 return self._redirect("/login")
             if url.path == "/policy" and not self._is_admin():
                 return self._redirect("/")
-            return self._page(url.path[1:] + ".html")
+            return self._inside(url.path[1:] + ".html")
         if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv",
-                            "/api/admin", "/api/audit", "/audit.csv"):
+                            "/api/admin", "/api/audit", "/audit.csv", "/api/alerts"):
             return self._send(404, b"not found")
         session = self._session()
         if not session:
@@ -1090,6 +1148,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if url.path == "/api/policy":
             return self._json(200, self._about())
+        if url.path == "/api/alerts":
+            return self._json(200, {"alerts": self._alerts()})
         if url.path == "/api/admin":
             return self._json(200, self._admin())
         if url.path in ("/api/audit", "/audit.csv"):
@@ -1100,9 +1160,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             return self._json(200, dict(data, keepDays=app.keep_days, company=app.company, admin=self._is_admin()))
-        days, filters = self._filters(query)
+        days, filters, end = self._filters(query)
         if url.path == "/api/data":
-            data = app.store.summary(days, filters)
+            data = app.store.summary(days, filters, end=end)
             data["devices"] = app.store.devices()
             data["quietDays"] = QUIET_DAYS
             data["reportUrl"] = app.report_url
@@ -1114,14 +1174,13 @@ class Handler(BaseHTTPRequestHandler):
                 # 보고 주소를 알면 금칙어 목록까지 볼 수 있다.
                 data["reportUrl"] = data["joinUrl"] = None
             # 화면은 스스로 다시 읽는다. 보는 범위를 바꿨을 때만 적는다.
-            if session["view"] != (days, filters):
-                session["view"] = (days, filters)
-                self._log("view", self._range(days, filters))
+            if session["view"] != (days, filters, end):
+                session["view"] = (days, filters, end)
+                self._log("view", self._range(days, filters, end))
             return self._json(200, data)
-        since = int((datetime.now() - timedelta(days=days - 1))
-                    .replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        rows = app.store.rows(since, filters)
-        self._log("export", f"{self._range(days, filters)}, {len(rows)}건")
+        first, until = span(days, end, datetime.now())
+        rows = app.store.rows(int(first.timestamp()), filters, until=until)
+        self._log("export", f"{self._range(days, filters, end)}, {len(rows)}건")
         return self._csv("garigae.csv", ["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리 결과"],
                          [row[:-1] + ((FILE_RESULTS if row[3] == FILE else RESULT_NAMES).get(row[-1], row[-1]),)
                           for row in rows])
@@ -1137,9 +1196,10 @@ class Handler(BaseHTTPRequestHandler):
                    {"Content-Disposition": f'attachment; filename="{name}"'})
 
     @staticmethod
-    def _range(days: int, filters: Dict[str, str]) -> str:
+    def _range(days: int, filters: Dict[str, str], end: Optional[date] = None) -> str:
         names = {"account": "계정", "category": "종류", "site": "사이트"}
-        return ", ".join([f"최근 {days}일"] + [
+        period = f"{end - timedelta(days=days - 1)} ~ {end}" if end else f"최근 {days}일"
+        return ", ".join([period] + [
             f"{names[k]} {NAMES.get(v, v) if k == 'category' else v}" for k, v in filters.items()])
 
     def _admin(self) -> dict:

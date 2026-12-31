@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -84,12 +84,12 @@ class StoreTest(unittest.TestCase):
         self.add("lee", "chatgpt.com", [("RRN", "old")], days_ago=10)
 
         s = self.store.summary(7, {}, now=self.now)
-        self.assertEqual(s["totals"], {"findings": 4, "pii": 4, "events": 3, "accounts": 2})
+        self.assertEqual(s["totals"], {"findings": 4, "handled": 4, "events": 3, "accounts": 2})
         self.assertEqual(len(s["daily"]), 7)
         self.assertEqual([d["count"] for d in s["daily"]], [0, 0, 0, 0, 1, 1, 2])
         self.assertEqual(s["daily"][-1]["day"], "2026-12-30")
-        self.assertEqual(s["categories"][0], {"name": "EMAIL", "count": 2, "pii": 2})
-        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3, "pii": 3})
+        self.assertEqual(s["categories"][0], {"name": "EMAIL", "count": 2})
+        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3})
         self.assertEqual(s["recent"][0]["time"], "2026-12-30 15:00")
         self.assertEqual(self.store.summary(30, {}, now=self.now)["totals"]["findings"], 5)
 
@@ -97,7 +97,7 @@ class StoreTest(unittest.TestCase):
         self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("PHONE", "b")])
         self.add("lee", "claude.ai", [("EMAIL", "c")])
         s = self.store.summary(7, {"account": "kim", "category": "EMAIL"}, now=self.now)
-        self.assertEqual(s["totals"], {"findings": 1, "pii": 1, "events": 1, "accounts": 1})
+        self.assertEqual(s["totals"], {"findings": 1, "handled": 1, "events": 1, "accounts": 1})
         self.assertEqual([r["value"] for r in s["recent"]], ["a"])
         # 고른 조건의 목록에는 다른 선택지가 남아 있어야 한다.
         self.assertEqual(s["options"]["account"], ["kim", "lee"])
@@ -109,13 +109,29 @@ class StoreTest(unittest.TestCase):
         s = self.store.summary(7, {"account": "kim' OR '1'='1"}, now=self.now)
         self.assertEqual(s["totals"]["findings"], 0)
 
-    def test_splits_personal_data_from_keys(self):
-        self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("AWS_KEY", "b"), ("JWT", "c")])
+    def test_counts_what_was_masked_or_blocked(self):
+        self.store.add("kim", "chatgpt.com", "10.0.0.1",
+                       [("EMAIL", "a", "masked"), ("RRN", "b", "blocked"), ("PHONE", "c", "kept")], now=self.now.timestamp())
         s = self.store.summary(7, {}, now=self.now)
-        self.assertEqual((s["totals"]["findings"], s["totals"]["pii"]), (3, 1))
-        self.assertEqual(s["daily"][-1], {"day": "2026-12-30", "count": 3, "pii": 1})
-        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3, "pii": 1})
-        self.assertEqual(self.store.summary(7, {"account": "nobody"}, now=self.now)["totals"]["pii"], 0)
+        self.assertEqual((s["totals"]["findings"], s["totals"]["handled"], s["today"]), (3, 2, 3))
+        self.assertEqual(s["daily"][-1], {"day": "2026-12-30", "count": 3, "handled": 2})
+        self.assertEqual(self.store.summary(7, {"account": "nobody"}, now=self.now)["totals"]["handled"], 0)
+
+    def test_chosen_period(self):
+        for days_ago in (0, 3, 4, 6):
+            self.add("kim", "chatgpt.com", [("EMAIL", str(days_ago))], days_ago=days_ago)
+        s = self.store.summary(2, {}, now=self.now, end=date(2026, 12, 27))
+        self.assertEqual([(d["day"], d["count"]) for d in s["daily"]], [("2026-12-26", 1), ("2026-12-27", 1)])
+        self.assertEqual((s["totals"]["findings"], s["today"], s["rows"]), (2, 1, 2))
+        self.assertEqual([r["value"] for r in s["recent"]], ["3", "4"])
+
+    def test_compares_only_with_a_complete_period(self):
+        self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("EMAIL", "b")])
+        self.add("kim", "chatgpt.com", [("EMAIL", "c")], days_ago=8)
+        self.assertIsNone(self.store.summary(7, {}, now=self.now)["before"])  # 쓰기 시작한 지 14일이 안 됐다
+        self.add("kim", "chatgpt.com", [("EMAIL", "d")], days_ago=40)
+        self.assertEqual(self.store.summary(7, {}, now=self.now)["before"], {"findings": 1, "handled": 1})
+        self.assertIsNone(self.store.summary(60, {}, now=self.now)["before"])  # 90일이 지난 것은 지웠다
 
     def test_purge(self):
         self.add("kim", "chatgpt.com", [("EMAIL", "old")], days_ago=91)
@@ -314,7 +330,7 @@ class Reports(Http):
         self.assertEqual(self.report(), 204)
         self.login()
         d = self.data("?days=7")
-        self.assertEqual(d["totals"], {"findings": 2, "pii": 2, "events": 1, "accounts": 1})
+        self.assertEqual(d["totals"], {"findings": 2, "handled": 2, "events": 1, "accounts": 1})
         self.assertEqual(d["recent"][0]["ip"], "127.0.0.1")
         self.assertEqual({r["value"] for r in d["recent"]}, {"010-****-5678", "k***@example.com"})
         self.assertEqual(d["reportUrl"], self.report_url)
@@ -357,7 +373,7 @@ class Login(Http):
                 self.assertNotIn(self.app.settings["report_key"].encode(), body)
         # 로그인하지 않으면 현황판 대신 로그인 화면이 나온다. urllib은 302를 따라간다.
         status, _, body = self.request("/")
-        self.assertIn("garigae 로그인", body.decode("utf-8"))
+        self.assertIn("<title>로그인 - 가리개 DLP", body.decode("utf-8"))
         self.assertEqual(self.request("/nothing")[0], 404)
 
     def test_login_and_logout(self):
@@ -365,7 +381,7 @@ class Login(Http):
         self.assertEqual(self.login(self.app.settings["report_key"]), 401)  # 보고 키로는 볼 수 없다
         self.assertEqual(self.login(), 200)
         self.assertIn("HttpOnly", self.request("/api/login", json_body={"user": "admin", "password": PASSWORD})[1]["Set-Cookie"])
-        self.assertIn("garigae 현황판", self.request("/")[2].decode("utf-8"))
+        self.assertIn("<title>현황판 - 가리개 DLP", self.request("/")[2].decode("utf-8"))
         self.assertEqual(self.request("/api/logout", json_body={})[0], 200)
         self.assertEqual(self.request("/api/data")[0], 401)
 
@@ -630,7 +646,7 @@ class Policy(Http):
 
     def test_pages(self):
         for path in ("/policy", "/monthly", "/notice"):
-            self.assertIn("garigae 로그인", self.request(path)[2].decode("utf-8"))
+            self.assertIn("<title>로그인 - 가리개 DLP", self.request(path)[2].decode("utf-8"))
         for path in ("/api/policy", "/api/monthly?month=2026-12"):
             self.assertEqual(self.request(path)[0], 401)
         self.assertEqual(self.request("/api/company", json_body={"company": "x"})[0], 401)
@@ -685,6 +701,35 @@ class Files(Http):
         self.assertIn(b'mask: url("data:image/png;base64,', body)
         self.assertNotIn(b"{{", body)
 
+    def test_inner_pages_share_the_menu(self):
+        self.login()
+        self.request("/api/company", json_body={"company": "</script><b>가리개"})
+        for path in ("/", "/policy", "/monthly", "/notice", "/admin"):
+            text = self.request(path)[2]
+            text = text.decode() if isinstance(text, bytes) else text
+            self.assertIn('id="side"', text)
+            self.assertNotIn("{{", text)
+            self.assertNotIn("</script><b>", text)
+
+    def test_chosen_period(self):
+        self.login()
+        today = date.today()
+        start, stop = today - timedelta(days=9), today - timedelta(days=5)
+        d = self.data(f"?from={start}&to={stop}")
+        self.assertEqual((d["days"], d["daily"][0]["day"], d["daily"][-1]["day"]), (5, str(start), str(stop)))
+        self.assertEqual(self.data(f"?from={start}&to={today + timedelta(days=9)}")["days"], 10)  # 앞날은 뺀다
+        for wrong in ("from=x&to=y", f"from={stop}&to={start}", "from=9999-12-31&to=9999-12-31"):
+            self.assertEqual(self.data("?" + wrong)["days"], 30)
+
+    def test_alerts(self):
+        self.assertEqual(self.request("/api/alerts")[0], 401)
+        self.login()
+        alerts = lambda: json.loads(self.request("/api/alerts")[2])["alerts"]
+        self.assertEqual(alerts(), [])
+        self.store.touch("lee", time.time() - 8 * 86400)
+        self.app.backup_error = "백업하지 못했습니다."
+        self.assertEqual([a["href"] for a in alerts()], ["/#extension", "/admin#system"])
+
     def test_quiet_devices(self):
         now = time.time()
         for account, days in (("kim", 0), ("lee", 7), ("lee", 9), ("park", 6)):
@@ -731,7 +776,7 @@ class Users(Http):
         self.assertEqual((d["admin"], d["user"], d["joinUrl"], d["reportUrl"]), (False, "김열람", None, None))
         for path in ("/", "/monthly", "/notice", "/admin"):
             self.assertEqual(self.request(path)[0], 200)
-        self.assertIn("garigae 현황판", self.request("/policy")[2].decode("utf-8"))
+        self.assertIn("<title>현황판 - 가리개 DLP", self.request("/policy")[2].decode("utf-8"))
         about = json.loads(self.request("/api/policy")[2])
         self.assertEqual((about["words"], about["wordCount"]), ([], 1))
         for path in ("/api/audit", "/audit.csv"):

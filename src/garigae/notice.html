@@ -3,19 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>garigae 직원 고지·동의서</title>
+<title>고지·동의서 - 가리개 DLP</title>
 <style nonce="{{nonce}}">
 {{paper}}
+{{shell}}
   .choice { margin: 4mm 0; }
   .choice span { margin-right: 10mm; }
   .signs { margin-top: 8mm; text-align: right; line-height: 2.4; }
 </style>
 </head>
-<body>
+<body class="inside">
+{{side}}
 <div class="tools">
   <label>회사 이름 <input id="company" maxlength="100" placeholder="예: 가리개상사"></label>
   <div class="end">
-    <a class="button" href="/">현황판</a>
     <button type="button" class="primary" id="print">인쇄 / PDF로 저장</button>
   </div>
   <p>노란 칸은 눌러서 고칠 수 있습니다. 고친 내용은 저장되지 않으니 바로 인쇄하세요.</p>

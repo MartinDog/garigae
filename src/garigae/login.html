@@ -3,17 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>garigae 로그인</title>
+<title>로그인 - 가리개 DLP</title>
 <style nonce="{{nonce}}">
 {{theme}}
   body { display: grid; place-items: center; padding: 24px; }
   .box { width: 100%; max-width: 380px; padding: 28px; display: grid; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  .brand small { display: block; color: var(--ink2); font-size: 12px; }
+  /* 로고의 그림. 모양만 파일에서 가져오고 색은 여기서 정한다. */
+  .mark { width: 44px; height: 44px; flex: none; background: var(--navy); -webkit-mask: url("{{mark}}") center / contain no-repeat; mask: url("{{mark}}") center / contain no-repeat; }
   label { display: grid; gap: 6px; color: var(--ink2); font-size: 12px; }
 </style>
 </head>
 <body>
 <form class="card box" id="form">
-  <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
+  <div class="brand"><span class="mark"></span><div><h1>가리개 DLP</h1><small>민감정보 유출방지 시스템</small></div></div>
   <label>아이디
     <input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
   </label>

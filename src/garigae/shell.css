@@ -1,0 +1,55 @@
+/* 로그인한 뒤의 모든 화면이 함께 쓰는 왼쪽 메뉴와 위쪽 줄. 인쇄할 때는 숨긴다. */
+body.inside { padding: 64px 0 0 248px; }
+.side, .top, .side *, .top * { box-sizing: border-box; }
+.side, .top { font: 14px/1.5 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.side {
+  position: fixed; inset: 0 auto 0 0; z-index: 20; width: 248px; padding: 22px 12px 18px; overflow-y: auto;
+  display: flex; flex-direction: column; background: #14274b; color: #e8eefb;
+}
+.side a { color: inherit; text-decoration: none; }
+.icons { position: absolute; width: 0; height: 0; }
+.side .logo { display: flex; align-items: center; gap: 12px; margin: 0 8px 26px; border-radius: 6px; }
+/* 로고의 그림. 모양만 파일에서 가져오고 색은 여기서 정한다. */
+.side .logo .mark { width: 42px; height: 42px; flex: none; background: #fff; -webkit-mask: url("{{mark}}") center / contain no-repeat; mask: url("{{mark}}") center / contain no-repeat; }
+.side .logo b { display: block; font-size: 19px; line-height: 1.3; }
+.side .logo small { display: block; font-size: 11.5px; color: #b9c6e2; white-space: nowrap; }
+.side nav { display: grid; gap: 4px; }
+.side nav a { display: flex; align-items: center; gap: 13px; padding: 11px 14px; border-radius: 6px; font-weight: 500; }
+.side nav a:hover { background: rgba(255, 255, 255, 0.08); }
+.side nav a[aria-current] { background: #2d5594; color: #fff; font-weight: 600; }
+.side .org { margin: auto 8px 0; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.22); display: grid; gap: 1px; overflow-wrap: anywhere; }
+.side .org small { color: #b9c6e2; font-size: 12px; }
+
+.top {
+  position: fixed; inset: 0 0 auto 248px; z-index: 15; height: 64px; padding: 0 28px; display: flex; align-items: center; gap: 16px;
+  background: #fff; color: #16233b; border-bottom: 1px solid #d5dde9;
+}
+.top .title { font-size: 21px; font-weight: 700; white-space: nowrap; }
+.top .end { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.top .end > a, .top summary { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 6px; color: inherit; text-decoration: none; cursor: pointer; list-style: none; }
+.top summary::-webkit-details-marker { display: none; }
+.top .end > a:hover, .top summary:hover { background: #f1f5fb; }
+.top details { position: relative; }
+.top .pop { position: absolute; right: 0; top: calc(100% + 8px); min-width: 170px; padding: 6px; background: #fff; border: 1px solid #c9d3e2; border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 39, 75, 0.16); }
+.top .pop.long { width: 330px; max-width: calc(100vw - 32px); }
+.top .pop a, .top .pop button, .top .pop p { display: block; width: 100%; margin: 0; padding: 9px 12px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.top .pop p { cursor: default; color: #5b6980; }
+.top .pop a:hover, .top .pop button:hover { background: #f1f5fb; }
+.top .chev { width: 14px; height: 14px; stroke-width: 2.4; }
+.top .bell { position: relative; display: flex; }
+.top .bell i { position: absolute; right: 0; top: -1px; width: 9px; height: 9px; border-radius: 50%; background: #d92d20; border: 1.5px solid #fff; }
+#menu { display: none; flex: none; white-space: nowrap; padding: 7px 12px; border: 1px solid #c9d3e2; border-radius: 6px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+.side :focus-visible { outline: 2px solid #9ec1ff; outline-offset: 1px; }
+.top :focus-visible { outline: 2px solid #1a5fd0; outline-offset: 1px; }
+
+@media (max-width: 960px) {
+  body.inside { padding-left: 0; }
+  .side { visibility: hidden; transform: translateX(-100%); transition: transform 0.15s; }
+  body.open .side { visibility: visible; transform: none; box-shadow: 0 0 0 100vmax rgba(10, 20, 40, 0.45); }
+  .top { left: 0; padding: 0 14px; gap: 10px; }
+  #menu { display: block; }
+}
+@media (max-width: 560px) { .top .word { display: none; } .top .title { font-size: 17px; } .top { gap: 8px; } .top .end { gap: 0; } .top .end > a, .top summary { padding: 7px 6px; } #user { max-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+@media (prefers-reduced-motion: reduce) { .side { transition: none; } }
+@media print { .side, .top { display: none; } body.inside { padding: 0; } }

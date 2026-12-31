@@ -3,208 +3,217 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>garigae 현황판</title>
+<title>현황판 - 가리개 DLP</title>
 <style nonce="{{nonce}}">
 {{theme}}
-  body { padding: 24px 20px 48px; }
-  .wrap { max-width: 1160px; margin: 0 auto; }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-  header .right { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+{{shell}}
+  :root { --bar: #a9c5fa; --person: #16397a; --secret: #3b7ae0; --money: #8db4f7; --etc: #75829a; }
+  .h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 12px; }
+  .h > :first-child { margin-right: auto; }
+  .h h2 span { font-weight: 400; font-size: 14px; }
+  .more { padding: 3px 6px; border: 0; background: none; font-size: 13px; color: var(--ink2); }
 
-  #filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 18px 0; }
-  #filters label { display: grid; gap: 3px; color: var(--ink2); font-size: 12px; }
-  #filters select { min-width: 136px; max-width: 220px; }
-  #csv { margin-left: auto; }
+  #filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+  #filters .field { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  #filters select { min-width: 110px; max-width: 160px; font-weight: 400; }
+  #filters .end { margin-left: auto; }
+  #filters button.primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .icon.small { width: 17px; height: 17px; }
+  .period { display: flex; }
+  .period button { border-radius: 0; margin-left: -1px; }
+  .period button:first-child { border-radius: 6px 0 0 6px; margin: 0; }
+  .period button:last-child { border-radius: 0 6px 6px 0; }
+  .period button[aria-pressed="true"], .custom.on > summary { position: relative; background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
+  .custom { position: relative; font-weight: 400; }
+  .custom > summary { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border: 1px solid #c3cddc; border-radius: 6px; background: #fff; list-style: none; cursor: pointer; }
+  .custom > summary::-webkit-details-marker { display: none; }
+  .custom > div { position: absolute; left: 0; top: calc(100% + 6px); z-index: 5; display: grid; gap: 10px; padding: 14px; background: #fff; border: 1px solid #c9d3e2; border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 39, 75, 0.16); }
+  .period button, .custom > summary, .field { white-space: nowrap; }
+  @media (max-width: 560px) { #filters .field { flex-wrap: wrap; } #filters button.end { width: 100%; } .custom > div { left: auto; right: 0; } .custom > summary { padding: 7px 10px; } }
+  .custom label { display: grid; grid-template-columns: 4em 1fr; align-items: center; }
 
-  #error { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--danger); }
-  #content { display: grid; gap: 16px; transition: opacity 0.15s; }
-  #content.loading { opacity: 0.5; }
-  .head { display: flex; align-items: start; gap: 12px; margin-bottom: 12px; }
-  .head > :first-child { flex: 1; min-width: 0; }
+  #error { padding: 10px 14px; border: 1px solid #efb8b3; border-radius: 8px; background: #fdf1f0; color: var(--danger); }
+  #content { display: grid; gap: 18px; transition: opacity 0.15s; }
+  #content.loading { opacity: 0.55; }
+  .view { display: grid; gap: 18px; }
 
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
-  .tile { position: relative; overflow: hidden; }
-  .tile::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, var(--accent), var(--key)); }
-  .tile:nth-child(2)::before { background: linear-gradient(90deg, var(--key), #37d6a6); }
-  .tile:nth-child(3)::before { background: linear-gradient(90deg, var(--pii), var(--accent)); }
-  .tile:nth-child(4)::before { background: linear-gradient(90deg, #f0a23a, var(--pii)); }
-  .tile .label { color: var(--ink2); font-size: 12px; }
-  .tile .value { font-size: 32px; font-weight: 600; line-height: 1.25; }
-  .tile .unit { font-size: 15px; font-weight: 500; color: var(--ink2); margin-left: 3px; }
+  .tiles { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; gap: 18px; }
+  .tile { display: grid; grid-template-columns: auto 1fr; gap: 0 18px; align-items: start; min-height: 116px; }
+  .tile:first-child { background: #e8f0fe; border-color: #c4d7f8; }
+  .tile .icon { width: 38px; height: 38px; stroke-width: 1.5; color: var(--navy); }
+  .tile:first-child .icon { color: var(--main); }
+  .tile .name { font-weight: 600; font-size: 15px; }
+  .tile .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+  .tile .value { font-size: 34px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+  .tile .unit { font-size: 16px; font-weight: 500; margin-left: 5px; }
+  .tile .diff { margin-left: auto; text-align: right; font-size: 13px; font-weight: 600; }
+  .tile .diff small { display: block; font-weight: 400; font-size: 12px; color: var(--ink2); }
+  .up { color: #c0261c; }
+  .down { color: #1a5fd0; }
 
-  .two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; }
-  .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
-  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+  .wide { display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); gap: 18px; }
+  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  @media (max-width: 1200px) { .tiles { grid-template-columns: 1fr 1fr; } .wide, .three { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 520px) { .tiles { gap: 10px; } .tile { padding: 14px; gap: 0; min-height: 0; } .tile .icon { display: none; } .tile .value { font-size: 26px; } .tile .diff { margin: 0; text-align: left; } }
 
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink2); font-size: 12px; margin-top: 6px; }
-  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-  .sw.key, .dot.key { background: var(--key); box-shadow: 0 0 8px var(--key-soft); }
-  .sw.pii, .dot.pii { background: var(--pii); box-shadow: 0 0 8px var(--pii-soft); }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; }
+  .legend span { display: flex; align-items: center; gap: 8px; }
+  .sw { display: inline-block; flex: none; width: 13px; height: 13px; border-radius: 3px; }
+  .sw.bar { background: var(--bar); }
+  .sw.line { height: 3px; width: 22px; border-radius: 2px; background: var(--main); }
+  .person { --c: var(--person); } .secret { --c: var(--secret); } .money { --c: var(--money); } .etc { --c: var(--etc); }
+  .sw.person, .sw.secret, .sw.money, .sw.etc { background: var(--c); }
 
   #plot svg { display: block; width: 100%; outline-offset: 4px; }
-  .tick { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .peak { fill: var(--ink); font-size: 12px; font-weight: 600; }
+  .tick { fill: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .gridline { stroke: var(--grid); stroke-width: 1; }
   .baseline { stroke: var(--axis); stroke-width: 1; }
-  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-  .line.key { stroke: var(--key); filter: drop-shadow(0 0 5px var(--key-soft)); }
-  .line.pii { stroke: var(--pii); filter: drop-shadow(0 0 5px var(--pii-soft)); }
-  .stop-key { stop-color: var(--key); }
-  .stop-pii { stop-color: var(--pii); }
-  .cross { stroke: var(--axis); stroke-width: 1; }
-  .marker { stroke: var(--surface); stroke-width: 2; }
-  .marker.key { fill: var(--key); }
-  .marker.pii { fill: var(--pii); }
+  .day { fill: var(--bar); }
+  .day.on { fill: #82a9f3; }
+  .handled { fill: none; stroke: var(--main); stroke-width: 2; stroke-linejoin: round; }
+  .dot { fill: #fff; stroke: var(--main); stroke-width: 2; }
   .hit { fill: transparent; }
   .scroll { max-height: 250px; overflow: auto; }
 
-  #donut { display: grid; justify-items: center; gap: 14px; }
-  #donut svg { width: 190px; height: 190px; }
-  .ring { fill: none; stroke-width: 18; }
+  #donut { display: grid; grid-template-columns: minmax(150px, 190px) minmax(0, 1fr); align-items: center; gap: 24px; }
+  @media (max-width: 480px) { #donut { grid-template-columns: 1fr; justify-items: center; } }
+  #donut svg { width: 100%; max-width: 190px; }
+  .ring { fill: none; stroke: var(--c); stroke-width: 32; }
   .ring.track { stroke: var(--grid); }
-  .ring.key { stroke: var(--key); filter: drop-shadow(0 0 7px var(--key-soft)); }
-  .ring.pii { stroke: var(--pii); filter: drop-shadow(0 0 7px var(--pii-soft)); }
-  .hero { fill: var(--ink); font-size: 34px; font-weight: 600; }
-  .herosub { fill: var(--ink2); font-size: 12px; }
-  .parts { width: 100%; display: grid; gap: 2px; }
-  .part { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 5px 6px; border-radius: 6px; }
-  .part .num, .part .share { font-variant-numeric: tabular-nums; text-align: right; }
-  .part .share { color: var(--ink2); min-width: 4ch; }
+  .hero { fill: var(--ink); font-size: 24px; font-weight: 700; }
+  .herosub { fill: var(--ink); font-size: 14px; }
+  .parts { width: 100%; }
+  .part { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  .part:last-child { border: 0; }
 
   .row {
-    display: grid; grid-template-columns: minmax(0, 44%) 1fr auto; align-items: center; gap: 10px;
-    width: 100%; padding: 6px; border: 0; border-radius: 8px; background: none; text-align: left; color: var(--ink);
+    display: grid; grid-template-columns: minmax(0, 36%) 1fr minmax(6.6em, auto); align-items: center; gap: 12px;
+    width: 100%; padding: 8px 6px; border: 0; border-radius: 6px; background: none; text-align: left;
   }
-  button.row:hover, button.row:focus-visible { background: var(--wash); }
-  .row[aria-pressed="true"] { background: var(--wash); }
-  .row[aria-pressed="true"] .name { font-weight: 600; }
+  .row[aria-pressed="true"] { background: #e8f0fe; font-weight: 600; }
   .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .track { display: flex; gap: 2px; height: 10px; }
-  .seg { display: block; height: 10px; min-width: 2px; }
-  .seg.key { background: linear-gradient(90deg, var(--key-soft), var(--key)); }
-  .seg.pii { background: linear-gradient(90deg, var(--pii-soft), var(--pii)); }
-  .seg:last-child { border-radius: 0 5px 5px 0; }
-  .row:hover .seg, .row:focus-visible .seg { filter: brightness(1.2); }
-  .row .num { font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
-  .row.rest { color: var(--ink2); }
+  .row .track { height: 13px; border-radius: 3px; background: #eaeef5; overflow: hidden; }
+  .row .fill { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--secret); }
+  .row .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .row .num b { font-weight: 600; }
   .empty { color: var(--ink2); padding: 12px 6px; }
 
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { padding: 7px 12px 7px 0; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-  th { color: var(--ink2); font-size: 12px; font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+  td { white-space: nowrap; }
   td.num, th.num { text-align: right; }
-  td.wide { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
-  .tablewrap { overflow: auto; max-height: 480px; }
+  td.cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .tablewrap { overflow-x: auto; }
+  .tablewrap.tall { overflow: auto; max-height: calc(100vh - 270px); min-height: 240px; }
+  .tall th { position: sticky; top: 0; }
+  .badge { display: inline-block; min-width: 62px; padding: 2px 9px; border-radius: 5px; text-align: center; font-size: 13px; font-weight: 600; }
+  .badge.masked, .badge.ok { background: #dbe8fe; color: #174ea6; }
+  .badge.blocked, .badge.quiet { background: #fde4e2; color: #b3231a; }
+  .badge.kept { background: #fdefd0; color: #7a4b00; }
 
-  .address { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 6px; }
-  .address code { flex: 1; min-width: 0; padding: 8px 10px; word-break: break-all; }
+  .address { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px; }
+  .address code { flex: 1; min-width: 0; padding: 8px 12px; word-break: break-all; }
 
   #tip {
-    position: fixed; z-index: 10; pointer-events: none; padding: 8px 12px; border-radius: 8px;
-    background: #1b2757; border: 1px solid var(--border); color: var(--ink);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font-size: 12px; line-height: 1.5; white-space: nowrap;
+    position: fixed; z-index: 30; pointer-events: none; padding: 8px 12px; border-radius: 6px; background: #14274b; color: #fff;
+    font-size: 13px; line-height: 1.6; white-space: nowrap;
   }
-  #tip strong { display: block; font-size: 15px; }
-  #tip .sub { display: block; }
-  #tip .k { display: flex; align-items: center; gap: 6px; }
-  #tip .k b { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
-  #tip .k i { width: 12px; height: 2px; border-radius: 1px; }
-  #tip .k i.key { background: var(--key); }
-  #tip .k i.pii { background: var(--pii); }
+  #tip strong { display: block; }
+  #tip span { display: flex; gap: 18px; justify-content: space-between; font-variant-numeric: tabular-nums; }
 </style>
 </head>
-<body>
-<div class="wrap">
-  <header>
-    <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
-    <span class="sub">브라우저 확장이 찾은 민감정보의 내역입니다. 값은 일부만 저장합니다.</span>
-    <nav class="right">
-      <a class="button" href="/policy" id="to-policy" hidden>정책</a>
-      <a class="button" href="/monthly">월간 보고서</a>
-      <a class="button" href="/notice">고지·동의서</a>
-      <a class="button" href="/admin" id="to-admin">관리</a>
-      <span class="sub" id="updated"></span>
-      <button type="button" id="logout">로그아웃</button>
-    </nav>
-  </header>
-
+<body class="inside">
+{{side}}
+<main class="wrap">
   <form id="filters">
-    <label>기간
-      <select id="days">
-        <option value="7">최근 7일</option>
-        <option value="30" selected>최근 30일</option>
-        <option value="90">최근 90일</option>
-      </select>
-    </label>
-    <label>계정 <select id="account"></select></label>
-    <label>종류 <select id="category"></select></label>
-    <label>사이트 <select id="site"></select></label>
-    <a class="button" id="csv" href="/export.csv">CSV 내려받기</a>
+    <div class="field">조회 기간
+      <div class="period" role="group" aria-label="조회 기간">
+        <button type="button" data-days="7">최근 7일</button>
+        <button type="button" data-days="30">최근 30일</button>
+        <button type="button" data-days="90">최근 3개월</button>
+      </div>
+      <details class="custom" id="custom">
+        <summary><span id="custom-label">직접 선택</span><svg class="icon small"><use href="#i-calendar"/></svg></summary>
+        <div>
+          <label>시작 <input type="date" id="from"></label>
+          <label>끝 <input type="date" id="to"></label>
+          <button type="button" class="primary" id="custom-apply">이 기간 보기</button>
+        </div>
+      </details>
+    </div>
+    <label class="field">계정 <select id="account"></select></label>
+    <label class="field">종류 <select id="category"></select></label>
+    <label class="field">사이트 <select id="site"></select></label>
+    <button type="submit" class="primary end"><svg class="icon small"><use href="#i-search"/></svg>조회</button>
   </form>
 
   <p id="error" role="alert" hidden></p>
 
-  <main id="content" class="loading">
-    <section class="tiles">
-      <div class="card tile"><div class="label">찾은 민감정보</div><div class="value"><span id="t-findings">–</span><span class="unit">건</span></div></div>
-      <div class="card tile"><div class="label">오늘</div><div class="value"><span id="t-today">–</span><span class="unit">건</span></div></div>
-      <div class="card tile"><div class="label">찾은 횟수</div><div class="value"><span id="t-events">–</span><span class="unit">회</span></div></div>
-      <div class="card tile"><div class="label">계정</div><div class="value"><span id="t-accounts">–</span><span class="unit">개</span></div></div>
-    </section>
+  <div id="content" class="loading">
+    <div class="view" id="view-main">
+      <section class="tiles">
+        <div class="card tile"><svg class="icon"><use href="#i-found"/></svg><div><div class="name">찾은 민감정보</div><div class="line"><span class="value"><span id="t-findings">–</span><span class="unit">건</span></span><span class="diff" id="d-findings"></span></div></div></div>
+        <div class="card tile"><svg class="icon"><use href="#i-ban"/></svg><div><div class="name">가림·막음</div><div class="line"><span class="value"><span id="t-handled">–</span><span class="unit">건</span></span><span class="diff" id="d-handled"></span></div></div></div>
+        <div class="card tile"><svg class="icon"><use href="#i-users"/></svg><div><div class="name">탐지된 계정</div><div class="line"><span class="value"><span id="t-accounts">–</span><span class="unit">개</span></span></div></div></div>
+        <div class="card tile"><svg class="icon"><use href="#i-calendar"/></svg><div><div class="name">오늘 탐지</div><div class="line"><span class="value"><span id="t-today">–</span><span class="unit">건</span></span></div></div></div>
+      </section>
 
-    <div class="two">
-      <figure class="card">
-        <div class="head">
-          <div>
-            <h2>날짜별 찾은 민감정보</h2>
-            <div class="legend">
-              <span><span class="sw pii"></span>개인·사업자 정보</span>
-              <span><span class="sw key"></span>키·비밀번호·금칙어</span>
-              <span>건수 · 쌓아서 표시 · 이 PC의 시간 기준</span>
-            </div>
+      <div class="wide">
+        <figure class="card">
+          <div class="h">
+            <h2>기간별 탐지 추이</h2>
+            <div class="legend"><span><i class="sw bar"></i>찾은 민감정보</span><span><i class="sw line"></i>가림·막음</span></div>
+            <button type="button" class="more" id="toggle" aria-pressed="false">표로 보기</button>
           </div>
-          <button type="button" id="toggle" aria-pressed="false">표로 보기</button>
-        </div>
-        <div id="plot"></div>
-        <div id="daily-table" class="scroll" hidden></div>
-      </figure>
+          <div id="plot"></div>
+          <div id="daily-table" class="scroll" hidden></div>
+        </figure>
+        <section class="card">
+          <div class="h"><h2>민감정보 유형별 비중</h2></div>
+          <div id="donut"></div>
+        </section>
+      </div>
 
+      <div class="wide">
+        <section class="card">
+          <div class="h"><h2>최근 탐지 내역</h2><a class="button more" href="/#records">전체 보기 &gt;</a></div>
+          <div class="tablewrap" id="recent"></div>
+        </section>
+        <section class="card" id="by-site"></section>
+      </div>
+
+      <div class="three">
+        <section class="card" id="by-category"></section>
+        <section class="card" id="by-account"></section>
+        <section class="card">
+          <div class="h"><h2>첨부 파일</h2></div>
+          <div class="scroll" id="files"></div>
+          <p class="note">붙이거나 막은 횟수입니다. 파일의 이름과 내용은 받지 않으며, 위의 건수에 넣지 않습니다.</p>
+        </section>
+      </div>
+      <p class="note" id="updated"></p>
+    </div>
+
+    <div class="view" id="view-records" hidden>
       <section class="card">
-        <div class="head"><div><h2>무엇을 찾았나</h2><p class="note">개인·사업자 정보와 나머지의 비율</p></div></div>
-        <div id="donut"></div>
+        <div class="h"><div><h2>탐지 내역</h2><p class="note" id="records-note"></p></div><a class="button" id="csv" href="/export.csv">CSV 내려받기</a></div>
+        <div class="tablewrap tall" id="records" tabindex="0" role="region" aria-label="탐지 내역"></div>
       </section>
     </div>
 
-    <div class="three">
-      <section class="card"><div class="head"><div><h2>종류별</h2><p class="note">누르면 그 종류만 봅니다</p></div></div><div id="by-category"></div></section>
-      <section class="card"><div class="head"><div><h2>계정별</h2><p class="note">누르면 그 계정만 봅니다</p></div></div><div id="by-account"></div></section>
-      <section class="card"><div class="head"><div><h2>사이트별</h2><p class="note">누르면 그 사이트만 봅니다</p></div></div><div id="by-site"></div></section>
+    <div class="view" id="view-extension" hidden>
+      <section class="card" id="install">
+        <h2>직원 PC에 확장 설치</h2>
+        <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 보고 주소와 이름이 들어간 확장을 내려받아 넣습니다.</p>
+        <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
+        <p class="note" id="report-note"></p>
+      </section>
+      <section class="card">
+        <div class="h"><div><h2>확장 연결 상태</h2><p class="note" id="devices-note"></p></div></div>
+        <div class="tablewrap" id="devices"></div>
+      </section>
     </div>
-
-    <section class="card">
-      <div class="head"><div><h2>첨부 파일</h2><p class="note">붙이거나 막은 횟수입니다. 파일의 이름과 내용은 받지 않습니다. 위의 건수에는 넣지 않습니다.</p></div></div>
-      <div class="tablewrap" id="files"></div>
-    </section>
-
-    <section class="card">
-      <div class="head"><div><h2>확장 연결 상태</h2><p class="note" id="devices-note"></p></div></div>
-      <div class="tablewrap" id="devices"></div>
-    </section>
-
-    <section class="card">
-      <div class="head"><div><h2>최근 내역</h2><p class="note" id="recent-note"></p></div></div>
-      <div class="tablewrap" id="recent"></div>
-    </section>
-
-    <section class="card">
-      <h2>직원 PC에 확장 설치</h2>
-      <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 보고 주소와 이름이 들어간 확장을 내려받아 넣습니다.</p>
-      <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
-      <p class="note" id="report-note"></p>
-    </section>
-  </main>
-</div>
+  </div>
+</main>
 <div id="tip" hidden></div>
 
 <script nonce="{{nonce}}">
@@ -214,68 +223,80 @@
 const NAMES = {{names}};
 const RESULTS = { masked: "가림", kept: "그대로 둠", blocked: "막음" };
 const FILE_RESULTS = { kept: "붙임", blocked: "막음" };
-const GROUPS = { pii: "개인·사업자 정보", key: "키·비밀번호·금칙어" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
-const TOP = 10;
+// 도넛의 묶음. 어디에도 없는 종류와 금칙어는 "금칙어·기타"로 센다.
+const GROUPS = [
+  ["person", "개인정보", ["EMAIL", "RRN", "PHONE", "NAME", "ADDRESS"]],
+  ["secret", "키·비밀번호", ["PRIVATE_KEY", "JWT", "GITHUB_TOKEN", "AWS_KEY", "AWS_SECRET", "URL_PASSWORD"]],
+  ["money", "금융·사업자", ["CARD", "ACCOUNT", "BRN"]],
+  ["etc", "금칙어·기타", []],
+];
+const RANKS = { "by-site": ["site", "사이트별 탐지 현황"], "by-category": ["category", "종류별 탐지 현황"], "by-account": ["account", "계정별 탐지 현황"] };
+const TOP = 5;
+const RECENT = 6;
 const SVG = "http://www.w3.org/2000/svg";
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString("ko-KR");
 const label = (key, value) => (key === "category" && NAMES[value]) || value || BLANK[key];
-const percent = (part, whole) => (whole ? Math.round((part / whole) * 100) : 0) + "%";
+const percent = (part, whole) => (whole ? (part / whole) * 100 : 0).toFixed(1) + "%";
 
 function el(tag, props, ...children) {
   const node = Object.assign(document.createElement(tag), props || {});
   node.append(...children);
   return node;
 }
-
 function svg(tag, attrs, text) {
   const node = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
   if (text !== undefined) node.textContent = text;
   return node;
 }
+// heads: [이름, 숫자인지]. rows: 칸마다 글이나 노드.
+function table(heads, rows) {
+  const cell = (tag, content, i) => el(tag, { className: heads[i][1] ? "num" : "" }, content);
+  return el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((h, i) => cell("th", h[0], i)))),
+    el("tbody", {}, ...rows.map((row) => el("tr", {}, ...row.map((c, i) => cell("td", c, i))))));
+}
 
 const filters = { account: null, category: null, site: null };
+let period = { days: "30" };
+const open = new Set(); // 전체 보기를 누른 순위
 let data = null;
 
 function query() {
-  const q = new URLSearchParams({ days: $("days").value });
+  const q = new URLSearchParams(period);
   for (const key of KEYS) if (filters[key] !== null) q.set(key, filters[key]);
   return q.toString();
 }
 
+let asked = 0;
 async function load() {
+  const turn = ++asked;
   $("content").classList.add("loading");
   try {
     const res = await fetch("/api/data?" + query(), { cache: "no-store" });
     if (res.status === 401) return location.assign("/login");
     if (!res.ok) throw new Error("서버 응답 " + res.status);
-    data = await res.json();
+    const got = await res.json();
+    if (turn !== asked) return; // 더 나중에 고른 조건이 있다.
+    data = got;
     $("error").hidden = true;
     render();
-    $("updated").textContent = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) + " 기준";
+    $("updated").textContent = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) + " 기준입니다. 1분마다 다시 읽습니다. 값은 일부만 저장합니다.";
   } catch (e) {
+    if (turn !== asked) return;
     $("error").textContent = "내역을 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요. (" + e.message + ")";
     $("error").hidden = false;
   }
   $("content").classList.remove("loading");
 }
 
-function setFilter(key, value) {
-  filters[key] = value;
-  load();
-}
-
 // ── 말풍선 ──────────────────────────────────────────────
-// rows: [[묶음, 이름, 값], ...]. 묶음이 있으면 그 색의 선을 앞에 붙인다.
 const tip = $("tip");
-function showTip(x, y, strong, sub, rows) {
-  tip.replaceChildren(el("strong", {}, strong), el("span", { className: "sub" }, sub),
-    ...(rows || []).map(([group, name, value]) =>
-      el("span", { className: "k" }, el("i", { className: group }), name, el("b", {}, value))));
+function showTip(x, y, title, rows) {
+  tip.replaceChildren(el("strong", {}, title), ...rows.map(([name, value]) => el("span", {}, name, el("b", {}, value))));
   tip.hidden = false;
   const w = tip.offsetWidth;
   const h = tip.offsetHeight;
@@ -283,9 +304,12 @@ function showTip(x, y, strong, sub, rows) {
   tip.style.top = (y - h - 12 < 8 ? y + 18 : y - h - 12) + "px";
 }
 const hideTip = () => (tip.hidden = true);
-const split = (item) => [["pii", GROUPS.pii, fmt(item.pii)], ["key", GROUPS.key, fmt(item.count - item.pii)]];
 
 // ── 조건 ────────────────────────────────────────────────
+function setFilter(key, value) {
+  filters[key] = value;
+  load();
+}
 function renderFilters() {
   for (const key of KEYS) {
     const values = data.options[key].slice();
@@ -297,8 +321,56 @@ function renderFilters() {
   }
   $("csv").href = "/export.csv?" + query();
 }
+function setPeriod(next) {
+  period = next;
+  for (const button of document.querySelectorAll(".period button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.days === period.days));
+  }
+  $("custom").classList.toggle("on", !period.days);
+  $("custom-label").textContent = period.days ? "직접 선택" : `${period.from} ~ ${period.to}`;
+  load();
+}
+for (const button of document.querySelectorAll(".period button")) {
+  button.addEventListener("click", () => setPeriod({ days: button.dataset.days }));
+}
+$("custom").addEventListener("toggle", () => {
+  if (!$("custom").open || !data) return;
+  const today = new Date();
+  $("from").max = $("to").max = new Date(today - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  $("from").value = data.daily[0].day;
+  $("to").value = data.daily[data.daily.length - 1].day;
+});
+$("custom-apply").addEventListener("click", () => {
+  let [from, to] = [$("from").value, $("to").value];
+  if (!from || !to) return;
+  if (from > to) [from, to] = [to, from];
+  $("custom").open = false;
+  setPeriod({ from, to });
+});
+document.addEventListener("click", (e) => $("custom").contains(e.target) || ($("custom").open = false));
+document.addEventListener("keydown", (e) => e.key === "Escape" && ($("custom").open = false));
+$("filters").addEventListener("submit", (e) => {
+  e.preventDefault();
+  load();
+});
 
-// ── 날짜별 차트: 두 묶음을 쌓은 영역 ───────────────────
+// ── 요약 ────────────────────────────────────────────────
+function renderTiles() {
+  const numbers = { findings: data.totals.findings, handled: data.totals.handled, accounts: data.totals.accounts, today: data.today };
+  for (const [key, n] of Object.entries(numbers)) $("t-" + key).textContent = fmt(n);
+  for (const key of ["findings", "handled"]) {
+    const node = $("d-" + key);
+    const before = data.before && data.before[key];
+    node.replaceChildren();
+    if (!before) continue; // 견줄 자료가 없다.
+    const change = ((data.totals[key] - before) / before) * 100;
+    node.append(el("span", { className: change > 0 ? "up" : change < 0 ? "down" : "" },
+      change ? `${change > 0 ? "▲ +" : "▼ "}${change.toFixed(1)}%` : "변화 없음"),
+    el("small", {}, `(직전 ${data.days}일 대비)`));
+  }
+}
+
+// ── 날짜별 차트: 막대는 찾은 건수, 선은 그중 가리거나 막은 건수 ──
 const WEEK = "일월화수목금토";
 function parseDay(day) {
   const [y, m, d] = day.split("-").map(Number);
@@ -308,38 +380,10 @@ const longDay = (day) => {
   const d = parseDay(day);
   return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
 };
-
 function niceStep(raw) {
   const pow = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
   return Math.max(1, [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw));
 }
-
-// 점 사이를 부드럽게 잇되, 값보다 높거나 낮게 튀지 않는 곡선(단조 3차).
-function curve(points) {
-  const n = points.length;
-  const slope = [];
-  for (let i = 0; i < n - 1; i++) slope.push((points[i + 1][1] - points[i][1]) / (points[i + 1][0] - points[i][0]));
-  const tangent = points.map((_, i) => {
-    if (i === 0) return slope[0] || 0;
-    if (i === n - 1) return slope[n - 2] || 0;
-    const a = slope[i - 1];
-    const b = slope[i];
-    return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
-  });
-  const segments = [];
-  for (let i = 0; i < n - 1; i++) {
-    const [x0, y0] = points[i];
-    const [x1, y1] = points[i + 1];
-    const d = (x1 - x0) / 3;
-    segments.push([[x0 + d, y0 + tangent[i] * d], [x1 - d, y1 - tangent[i + 1] * d], [x1, y1]]);
-  }
-  return segments;
-}
-const xy = (p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
-const forward = (points, segments) => `M${xy(points[0])}` + segments.map((s) => `C${xy(s[0])} ${xy(s[1])} ${xy(s[2])}`).join("");
-// 같은 곡선을 끝에서 처음으로 되짚는다. 두 곡선 사이를 채울 때 쓴다.
-const backward = (points, segments) => segments.map((s, i) => [s[1], s[0], points[i]]).reverse()
-  .map((s) => `C${xy(s[0])} ${xy(s[1])} ${xy(s[2])}`).join("");
 
 let drawnWidth = 0;
 function drawDaily() {
@@ -349,93 +393,67 @@ function drawDaily() {
   drawnWidth = W;
   const days = data.daily;
   const n = days.length;
-  const H = 250;
-  const m = { l: 40, r: 20, t: 24, b: 26 };
-  const pw = W - m.l - m.r;
+  const H = 236;
+  const m = { l: 36, r: 8, t: 10, b: 28 };
   const ph = H - m.t - m.b;
   const base = m.t + ph;
-  const max = Math.max(...days.map((d) => d.count));
-  const step = niceStep(Math.max(max, 1) / 4);
-  const top = Math.max(1, Math.ceil(max / step)) * step;
+  const max = Math.max(1, ...days.map((d) => d.count));
+  const step = niceStep(max / 4);
+  const top = Math.ceil(max / step) * step;
   const y = (v) => base - (v / top) * ph;
-  const gap = n > 1 ? pw / (n - 1) : 0;
-  const x = (i) => (n > 1 ? m.l + i * gap : m.l + pw / 2);
+  const slot = (W - m.l - m.r) / n;
+  const x = (i) => m.l + slot * (i + 0.5);
 
   const root = svg("svg", {
     viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img",
-    "aria-label": `날짜별 찾은 민감정보, 최근 ${n}일. 화살표 키로 날짜를 옮길 수 있습니다. 같은 내용을 표로도 볼 수 있습니다.`,
+    "aria-label": `기간별 탐지 추이, ${n}일. 화살표 키로 날짜를 옮길 수 있습니다. 같은 내용을 표로도 볼 수 있습니다.`,
   });
-  const defs = svg("defs");
-  for (const group of ["key", "pii"]) {
-    const g = svg("linearGradient", { id: "fill-" + group, x1: 0, y1: 0, x2: 0, y2: 1 });
-    g.append(svg("stop", { offset: "0%", class: "stop-" + group, "stop-opacity": 0.5 }),
-      svg("stop", { offset: "100%", class: "stop-" + group, "stop-opacity": 0.03 }));
-    defs.append(g);
-  }
-  root.append(defs);
-
   for (let v = 0; v <= top; v += step) {
-    root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v ? "gridline" : "baseline" }));
-    root.append(svg("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, fmt(v)));
+    root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v ? "gridline" : "baseline" }),
+      svg("text", { x: m.l - 10, y: y(v) + 4, "text-anchor": "end", class: "tick" }, fmt(v)));
   }
-  const every = Math.max(1, Math.ceil(64 / Math.max(gap, 1)));
-  days.forEach((d, i) => {
-    if ((n - 1 - i) % every) return;
-    const date = parseDay(d.day);
-    const anchor = i === n - 1 && n > 1 ? "end" : i === 0 && n > 1 ? "start" : "middle";
-    root.append(svg("text", { x: x(i), y: H - 8, "text-anchor": anchor, class: "tick" }, `${date.getMonth() + 1}/${date.getDate()}`));
+  const every = Math.max(1, Math.ceil(58 / slot));
+  const bw = Math.min(24, Math.max(2, slot * 0.56));
+  const bars = days.map((d, i) => {
+    if (i % every === 0) {
+      const date = parseDay(d.day);
+      root.append(svg("text", { x: x(i), y: H - 7, "text-anchor": "middle", class: "tick" }, `${date.getMonth() + 1}/${date.getDate()}`));
+    }
+    const h = base - y(d.count);
+    const r = Math.min(3, bw / 2, h);
+    const bar = svg("path", {
+      class: "day", d: `M${x(i) - bw / 2} ${base}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`,
+    });
+    root.append(bar);
+    return bar;
   });
-
-  // 아래는 키·비밀번호·금칙어, 그 위에 개인·사업자 정보를 쌓는다. 위쪽 선이 합계다.
-  const low = days.map((d, i) => [x(i), y(d.count - d.pii)]);
-  const high = days.map((d, i) => [x(i), y(d.count)]);
-  const lowSeg = curve(low);
-  const highSeg = curve(high);
-  if (n > 1) {
-    root.append(
-      svg("path", { fill: "url(#fill-key)", d: forward(low, lowSeg) + `L${xy([x(n - 1), base])}L${xy([x(0), base])}Z` }),
-      svg("path", { fill: "url(#fill-pii)", d: forward(high, highSeg) + `L${xy(low[n - 1])}` + backward(low, lowSeg) + "Z" }),
-      svg("path", { class: "line key", d: forward(low, lowSeg) }),
-      svg("path", { class: "line pii", d: forward(high, highSeg) }));
-  }
-
-  let peak = 0;
-  days.forEach((d, i) => { if (d.count >= days[peak].count) peak = i; });
-  if (max > 0) {
-    root.append(svg("text", {
-      x: Math.max(m.l + 14, Math.min(x(peak), W - m.r - 14)), y: y(days[peak].count) - 9,
-      "text-anchor": "middle", class: "peak",
-    }, fmt(days[peak].count)));
-  }
-
-  const cross = svg("line", { class: "cross", y1: m.t, y2: base, visibility: "hidden" });
-  const dotKey = svg("circle", { class: "marker key", r: 5, visibility: "hidden" });
-  const dotPii = svg("circle", { class: "marker pii", r: 5, visibility: "hidden" });
-  root.append(cross, dotKey, dotPii);
+  root.append(svg("polyline", { class: "handled", points: days.map((d, i) => `${x(i)},${y(d.handled)}`).join(" ") }));
+  const small = slot < 16;
+  const dots = days.map((d, i) => svg("circle", { class: "dot", cx: x(i), cy: y(d.handled), r: 4, visibility: small ? "hidden" : "visible" }));
+  root.append(...dots);
 
   let active = -1;
-  function activate(i) {
-    active = i;
-    const d = days[i];
-    for (const node of [cross, dotKey, dotPii]) node.setAttribute("visibility", "visible");
-    cross.setAttribute("x1", x(i));
-    cross.setAttribute("x2", x(i));
-    dotKey.setAttribute("cx", x(i));
-    dotKey.setAttribute("cy", y(d.count - d.pii));
-    dotPii.setAttribute("cx", x(i));
-    dotPii.setAttribute("cy", y(d.count));
-    const rect = root.getBoundingClientRect();
-    showTip(rect.left + x(i), rect.top + y(d.count), fmt(d.count) + "건", longDay(d.day), split(d));
-  }
   function deactivate() {
-    for (const node of [cross, dotKey, dotPii]) node.setAttribute("visibility", "hidden");
+    if (active >= 0) {
+      bars[active].classList.remove("on");
+      if (small) dots[active].setAttribute("visibility", "hidden");
+    }
     hideTip();
   }
-  // 선이 아니라 날짜를 겨냥하면 된다. 가장 가까운 날짜를 고른다.
-  const hit = svg("rect", { class: "hit", x: m.l - 10, y: m.t, width: pw + 20, height: ph + m.b });
+  function activate(i) {
+    deactivate();
+    active = i;
+    const d = days[i];
+    bars[i].classList.add("on");
+    dots[i].setAttribute("visibility", "visible");
+    const rect = root.getBoundingClientRect();
+    showTip(rect.left + x(i), rect.top + y(d.count), longDay(d.day),
+      [["찾은 민감정보", fmt(d.count) + "건"], ["가림·막음", fmt(d.handled) + "건"], ["그대로 둠", fmt(d.count - d.handled) + "건"]]);
+  }
+  // 막대가 아니라 날짜를 겨냥하면 된다.
+  const hit = svg("rect", { class: "hit", x: m.l, y: m.t, width: W - m.l - m.r, height: ph + m.b });
   hit.addEventListener("pointermove", (e) => {
-    const px = e.clientX - root.getBoundingClientRect().left;
-    const i = n > 1 ? Math.max(0, Math.min(n - 1, Math.round((px - m.l) / gap))) : 0;
+    const i = Math.max(0, Math.min(n - 1, Math.floor((e.clientX - root.getBoundingClientRect().left - m.l) / slot)));
     if (i !== active || tip.hidden) activate(i);
   });
   root.append(hit);
@@ -454,177 +472,143 @@ function drawDaily() {
 }
 
 function renderDailyTable() {
-  const rows = data.daily.slice().reverse().map((d) => el("tr", {},
-    el("td", {}, longDay(d.day)),
-    el("td", { className: "num" }, fmt(d.pii)),
-    el("td", { className: "num" }, fmt(d.count - d.pii)),
-    el("td", { className: "num" }, fmt(d.count))));
-  const head = ["날짜", GROUPS.pii, GROUPS.key, "합계"].map((t, i) => el("th", { className: i ? "num" : "" }, t));
-  $("daily-table").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
+  $("daily-table").replaceChildren(table([["날짜"], ["찾은 민감정보", 1], ["가림·막음", 1], ["그대로 둠", 1]],
+    data.daily.slice().reverse().map((d) => [longDay(d.day), fmt(d.count), fmt(d.handled), fmt(d.count - d.handled)])));
 }
-
 $("toggle").addEventListener("click", () => {
-  const table = $("plot").hidden = !$("plot").hidden;
-  $("daily-table").hidden = !table;
-  $("toggle").textContent = table ? "차트로 보기" : "표로 보기";
-  $("toggle").setAttribute("aria-pressed", String(table));
-  if (!table) drawDaily();
+  const list = $("plot").hidden = !$("plot").hidden;
+  $("daily-table").hidden = !list;
+  $("toggle").textContent = list ? "차트로 보기" : "표로 보기";
+  $("toggle").setAttribute("aria-pressed", String(list));
+  if (!list) drawDaily();
 });
 new ResizeObserver(() => {
   if ($("plot").clientWidth !== drawnWidth) drawDaily();
 }).observe($("plot"));
 
-// ── 도넛: 두 묶음의 비율 ────────────────────────────────
+// ── 도넛: 유형별 비중 ───────────────────────────────────
 function renderDonut() {
   const total = data.totals.findings;
-  const parts = [["pii", data.totals.pii], ["key", total - data.totals.pii]];
-  const R = 70;
+  const parts = GROUPS.map(([group, name, kinds]) => ({
+    group, name,
+    count: data.categories.filter((c) => (GROUPS.find((g) => g[2].includes(c.name)) || GROUPS[3])[0] === group).reduce((n, c) => n + c.count, 0),
+  }));
+  const R = 80;
   const C = 2 * Math.PI * R;
-  const root = svg("svg", { viewBox: "0 0 200 200", role: "img", "aria-label": `찾은 민감정보 ${fmt(total)}건의 구성` });
+  const root = svg("svg", { viewBox: "0 0 200 200", role: "img", "aria-label": `찾은 민감정보 ${fmt(total)}건의 유형별 비중` });
   root.append(svg("circle", { class: "ring track", cx: 100, cy: 100, r: R }));
-  const live = parts.filter(([, count]) => count > 0);
-  const space = live.length > 1 ? 4 : 0; // 조각 사이는 바탕색 틈으로 나눈다.
+  const live = parts.filter((p) => p.count);
+  const space = live.length > 1 ? 2 : 0; // 조각 사이는 바탕색 틈으로 나눈다.
   let offset = 0;
-  for (const [group, count] of live) {
+  for (const { group, name, count } of live) {
     const length = (count / total) * C;
     const arc = svg("circle", {
       class: "ring " + group, cx: 100, cy: 100, r: R, transform: "rotate(-90 100 100)",
       "stroke-dasharray": `${Math.max(length - space, 1)} ${C}`, "stroke-dashoffset": -(offset + space / 2),
     });
-    arc.addEventListener("pointermove", (e) => showTip(e.clientX, e.clientY, fmt(count) + "건", `${GROUPS[group]} · 전체의 ${percent(count, total)}`));
+    arc.addEventListener("pointermove", (e) => showTip(e.clientX, e.clientY, name, [[percent(count, total), fmt(count) + "건"]]));
     arc.addEventListener("pointerleave", hideTip);
     root.append(arc);
     offset += length;
   }
-  root.append(svg("text", { x: 100, y: 106, "text-anchor": "middle", class: "hero" }, fmt(total)),
-    svg("text", { x: 100, y: 128, "text-anchor": "middle", class: "herosub" }, "건"));
-  const list = el("div", { className: "parts" }, ...parts.map(([group, count]) => el("div", { className: "part" },
-    el("span", {}, el("span", { className: "sw " + group }), GROUPS[group]),
-    el("span", { className: "num" }, fmt(count) + "건"),
-    el("span", { className: "share" }, percent(count, total)))));
-  $("donut").replaceChildren(root, list);
+  root.append(svg("text", { x: 100, y: 90, "text-anchor": "middle", class: "herosub" }, "총"),
+    svg("text", { x: 100, y: 116, "text-anchor": "middle", class: "hero" }, fmt(total) + "건"));
+  $("donut").replaceChildren(root, el("div", { className: "parts" }, ...parts.map(({ group, name, count }) => el("div", { className: "part" },
+    el("i", { className: "sw " + group }), el("span", {}, name), el("b", {}, percent(count, total)), el("span", {}, `(${fmt(count)}건)`)))));
 }
 
-// ── 순위 막대 ───────────────────────────────────────────
-function renderRanked(id, key, items) {
-  const box = $(id);
-  if (!items.length) return box.replaceChildren(el("p", { className: "empty" }, "내역이 없습니다."));
-  const total = items.reduce((sum, item) => sum + item.count, 0);
-  // 하나만 남으면 접지 않는다.
-  const shown = items.length > TOP + 1 ? items.slice(0, TOP) : items;
-  const rest = items.slice(shown.length);
-  const folded = { count: rest.reduce((s, i) => s + i.count, 0), pii: rest.reduce((s, i) => s + i.pii, 0) };
-  const max = Math.max(shown[0].count, folded.count);
-
-  function row(tag, name, item) {
-    const track = el("span", { className: "track" });
-    // 막대의 길이는 건수, 색은 묶음이다. 종류는 한 묶음에만 속하므로 한 색이 된다.
-    for (const [group, count] of [["key", item.count - item.pii], ["pii", item.pii]]) {
-      if (!count) continue;
-      const seg = el("span", { className: "seg " + group });
-      seg.style.width = (count / max) * 100 + "%";
-      track.append(seg);
-    }
-    const node = el(tag, { className: "row" },
-      el("span", { className: "name" }, name), track, el("span", { className: "num" }, fmt(item.count)));
-    const show = () => {
-      const r = track.getBoundingClientRect();
-      showTip(r.left + Math.min(r.width, 160) / 2, r.top, fmt(item.count) + "건", `${name} · 전체의 ${percent(item.count, total)}`, split(item));
-    };
-    node.addEventListener("pointerenter", show);
-    node.addEventListener("pointerleave", hideTip);
-    node.addEventListener("focus", show);
-    node.addEventListener("blur", hideTip);
-    return node;
-  }
-
-  const rows = shown.map((item) => {
-    const node = row("button", label(key, item.name), item);
-    node.type = "button";
-    const selected = filters[key] === item.name;
-    node.setAttribute("aria-pressed", String(selected));
-    node.addEventListener("click", () => {
-      hideTip();
-      setFilter(key, selected ? null : item.name);
+// ── 순위 막대. 누르면 그것만 본다 ───────────────────────
+function renderRanked(id) {
+  const [key, title] = RANKS[id];
+  const items = data[{ site: "sites", category: "categories", account: "accounts" }[key]];
+  const shown = open.has(id) ? items : items.slice(0, TOP);
+  const total = data.totals.findings;
+  const head = el("div", { className: "h" }, el("h2", {}, title + " ", ...(items.length > shown.length ? [el("span", {}, `(Top ${TOP})`)] : [])));
+  if (items.length > TOP) {
+    const more = el("button", { type: "button", className: "more" }, open.has(id) ? "접기" : "전체 보기 >");
+    more.addEventListener("click", () => {
+      open.has(id) ? open.delete(id) : open.add(id);
+      renderRanked(id);
+      $(id).querySelector(".more").focus();
     });
-    return node;
-  });
-  if (rest.length) {
-    const node = row("div", `그 외 ${fmt(rest.length)}개`, folded);
-    node.classList.add("rest");
-    rows.push(node);
+    head.append(more);
   }
-  box.replaceChildren(...rows);
+  $(id).replaceChildren(head, ...(items.length ? shown.map((item) => {
+    const fill = el("span", { className: "fill" });
+    fill.style.width = (item.count / items[0].count) * 100 + "%";
+    const name = label(key, item.name);
+    const selected = filters[key] === item.name;
+    const node = el("button", { type: "button", className: "row", title: selected ? "다시 누르면 모두 봅니다" : `${name}만 보기` },
+      el("span", { className: "name" }, name), el("span", { className: "track" }, fill),
+      el("span", { className: "num" }, el("b", {}, fmt(item.count) + "건"), ` (${percent(item.count, total)})`));
+    node.setAttribute("aria-pressed", String(selected));
+    node.addEventListener("click", () => setFilter(key, selected ? null : item.name));
+    return node;
+  }) : [el("p", { className: "empty" }, "내역이 없습니다.")]));
 }
 
-// ── 최근 내역 ───────────────────────────────────────────
-const PII = ["EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE", "NAME", "ADDRESS"];
-function renderRecent() {
-  const shown = data.recent.length;
-  const total = data.rows; // 첨부 파일도 들어 있다.
-  $("recent-note").textContent = total > shown
-    ? `${fmt(total)}건 중 최근 ${fmt(shown)}건입니다. 전체는 CSV로 내려받으세요.`
-    : `${fmt(total)}건`;
-  if (!shown) {
-    return $("recent").replaceChildren(el("p", { className: "empty" },
-      "이 기간에 받은 보고가 없습니다. 확장의 '보고 주소'가 아래 주소로 설정되어 있는지 확인하세요."));
-  }
-  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "처리 결과", "보낸 PC의 주소"].map((t) => el("th", {}, t));
-  const rows = data.recent.map((r) => el("tr", {},
-    el("td", {}, r.time),
-    el("td", {}, label("account", r.account)),
-    el("td", {}, label("site", r.site)),
-    el("td", {}, ...(r.category === "FILE" ? [] : [el("span", { className: "dot " + (PII.includes(r.category) ? "pii" : "key") })]), label("category", r.category)),
-    el("td", { className: "wide", title: r.value }, r.value),
-    el("td", {}, (r.category === "FILE" ? FILE_RESULTS : RESULTS)[r.result] || r.result),
-    el("td", {}, r.ip)));
-  $("recent").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
+// ── 내역 ────────────────────────────────────────────────
+const badge = (kind, text) => el("span", { className: "badge " + kind }, text);
+const status = (r) => badge(r.result, (r.category === "FILE" ? FILE_RESULTS : RESULTS)[r.result] || r.result);
+const NOTHING = "이 기간에 받은 보고가 없습니다. 직원 PC에 확장을 설치했는지 왼쪽의 확장 프로그램에서 확인하세요.";
+function renderRecords() {
+  const list = data.recent;
+  const empty = () => el("p", { className: "empty" }, NOTHING);
+  const value = (r) => el("span", { title: r.value }, r.value);
+  $("recent").replaceChildren(list.length ? table([["일시"], ["계정"], ["유형"], ["값(일부)"], ["사이트"], ["상태"]],
+    list.slice(0, RECENT).map((r) => [r.time, label("account", r.account), label("category", r.category), value(r), label("site", r.site), status(r)])) : empty());
+  $("records").replaceChildren(list.length ? table([["일시"], ["계정"], ["유형"], ["값(일부)"], ["사이트"], ["상태"], ["보낸 PC의 주소"]],
+    list.map((r) => [r.time, label("account", r.account), label("category", r.category), value(r), label("site", r.site), status(r), r.ip])) : empty());
+  for (const span of document.querySelectorAll("td > span[title]")) span.parentElement.classList.add("cut");
+  $("records-note").textContent = data.rows > list.length // 첨부 파일도 들어 있다.
+    ? `${fmt(data.rows)}건 중 최근 ${fmt(list.length)}건입니다. 전체는 CSV로 내려받으세요.` : `${fmt(data.rows)}건`;
 }
 
 function renderFiles() {
   if (!data.files.length) return $("files").replaceChildren(el("p", { className: "empty" }, "이 기간에 붙이거나 막은 파일이 없습니다."));
   const sum = (key) => data.files.reduce((n, row) => n + row[key], 0);
-  const line = (name, row) => el("tr", {}, el("td", {}, name),
-    el("td", { className: "num" }, fmt(row.kept) + "번"), el("td", { className: "num" }, fmt(row.blocked) + "번"));
-  $("files").replaceChildren(el("table", {},
-    el("thead", {}, el("tr", {}, ...["계정", "붙임", "막음"].map((t, i) => el("th", { className: i ? "num" : "" }, t)))),
-    el("tbody", {}, line("모두", { kept: sum("kept"), blocked: sum("blocked") }),
-      ...data.files.map((row) => line(label("account", row.name), row)))));
+  $("files").replaceChildren(table([["계정"], ["붙임", 1], ["막음", 1]],
+    [["모두", fmt(sum("kept")) + "번", fmt(sum("blocked")) + "번"],
+      ...data.files.map((row) => [label("account", row.name), fmt(row.kept) + "번", fmt(row.blocked) + "번"])]));
 }
 
-function renderDevices() {
-  const quiet = data.devices.filter((d) => d.days >= data.quietDays);
-  $("devices-note").textContent = `최근 ${data.quietDays}일 안에 접속한 계정 ${fmt(data.devices.length - quiet.length)}개, 접속하지 않은 계정 ${fmt(quiet.length)}개입니다.`
-    + (quiet.length ? " 아래 계정은 확장이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "");
-  $("devices").replaceChildren(...(quiet.length ? [el("table", {},
-    el("thead", {}, el("tr", {}, el("th", {}, "계정"), el("th", {}, "마지막 접속"), el("th", { className: "num" }, "지난 날"))),
-    el("tbody", {}, ...quiet.map((d) => el("tr", {}, el("td", {}, d.name), el("td", {}, d.last), el("td", { className: "num" }, fmt(d.days) + "일")))))] : []));
+// ── 확장 프로그램 ───────────────────────────────────────
+function renderExtension() {
+  const isQuiet = (d) => d.days >= data.quietDays;
+  const quiet = data.devices.filter(isQuiet).length;
+  $("devices-note").textContent = !data.devices.length ? "아직 접속한 확장이 없습니다."
+    : `최근 ${data.quietDays}일 안에 접속한 계정 ${fmt(data.devices.length - quiet)}개, 접속하지 않은 계정 ${fmt(quiet)}개입니다.`
+      + (quiet ? " 확인 필요로 나온 계정은 확장이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "");
+  $("devices").replaceChildren(...(data.devices.length ? [table([["계정"], ["마지막 접속"], ["지난 날", 1], ["상태"]],
+    data.devices.map((d) => [d.name, d.last, fmt(d.days) + "일", isQuiet(d) ? badge("quiet", "확인 필요") : badge("ok", "연결됨")]))] : []));
+  $("install").hidden = !data.admin;
+  $("report").textContent = data.joinUrl || "";
+  $("report-note").textContent = data.scope === "local"
+    ? "지금은 이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 서버를 garigae serve --setup으로 다시 실행해 범위를 바꾸세요." : "";
 }
 
 function render() {
   renderFilters();
-  $("t-findings").textContent = fmt(data.totals.findings);
-  $("t-today").textContent = fmt(data.daily[data.daily.length - 1].count);
-  $("t-events").textContent = fmt(data.totals.events);
-  $("t-accounts").textContent = fmt(data.totals.accounts);
+  renderTiles();
   if (!$("plot").hidden) drawDaily();
   renderDailyTable();
   renderDonut();
-  renderRanked("by-category", "category", data.categories);
-  renderRanked("by-account", "account", data.accounts);
-  renderRanked("by-site", "site", data.sites);
+  for (const id of Object.keys(RANKS)) renderRanked(id);
+  renderRecords();
   renderFiles();
-  renderDevices();
-  renderRecent();
-
-  $("to-policy").hidden = !data.admin;
-  $("to-admin").textContent = data.admin ? "관리" : "내 계정";
-  $("report").closest("section, .card").hidden = !data.admin;
-  $("report").textContent = data.joinUrl || "";
-  $("report-note").textContent =
-    (data.scope === "local" ? "지금은 이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 서버를 garigae serve --setup으로 다시 실행해 범위를 바꾸세요. " : "")
-    + (data.keepDays > 0 ? `내역은 ${fmt(data.keepDays)}일 동안 보관한 뒤 지웁니다.` : "내역을 지우지 않고 보관합니다.");
+  renderExtension();
 }
+
+// 왼쪽 메뉴의 현황판, 탐지 내역, 확장 프로그램은 이 화면 안에서 바뀐다.
+function show() {
+  const view = { "#records": "records", "#extension": "extension" }[location.hash] || "main";
+  for (const name of ["main", "records", "extension"]) $("view-" + name).hidden = name !== view;
+  $("filters").hidden = view === "extension";
+  hideTip();
+  scrollTo(0, 0);
+}
+addEventListener("hashchange", show);
+show();
 
 $("copy").addEventListener("click", async () => {
   try {
@@ -637,15 +621,9 @@ $("copy").addEventListener("click", async () => {
   }
   setTimeout(() => ($("copy").textContent = "복사"), 2500);
 });
-$("logout").addEventListener("click", async () => {
-  await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-  location.assign("/login");
-});
-$("days").addEventListener("change", load);
-$("filters").addEventListener("submit", (e) => e.preventDefault());
 addEventListener("scroll", hideTip, true);
 setInterval(() => document.hidden || load(), 60000);
-load();
+setPeriod(period);
 </script>
 </body>
 </html>
