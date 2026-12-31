@@ -3,6 +3,7 @@
 표준 라이브러리만 쓴다. 저장은 SQLite 파일 하나다.
 받는 것은 계정, 사이트, 종류, 일부만 보이는 값이다. 프롬프트 원문은 받지 않는다.
 처음 실행하면 브라우저의 설정 마법사에서 관리자 비밀번호와 받을 범위를 정한다.
+직원 PC에는 /join/<보고 키> 화면에서 보고 주소와 계정이 들어 있는 확장을 내려받아 넣는다.
 """
 
 import argparse
@@ -14,13 +15,16 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import sqlite3
 import ssl
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
+import zipfile
 from datetime import datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +51,9 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 ANY_HOSTS = ("0.0.0.0", "::")
 
 PAGES = Path(__file__).parent
+# 직원 PC에 내려 줄 확장의 파일. 시험 코드와 문서는 넣지 않는다.
+EXTENSION_FILES = ("manifest.json", "managed_schema.json", "*.js", "*.html", "icons/*.png")
+HOST = re.compile(r"[A-Za-z0-9.\-]{1,253}(:\d{1,5})?\Z")
 
 
 def _clean(value: object, limit: int) -> str:
@@ -71,6 +78,29 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
             raise ValueError("category가 올바르지 않습니다")
         findings.append((category, _clean(item.get("value", ""), 100)))
     return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings
+
+
+def extension_dir() -> Path:
+    """설치한 패키지에는 확장이 함께 들어 있다. 저장소에서 바로 실행하면 저장소의 폴더를 쓴다."""
+    bundled = PAGES / "extension"
+    return bundled if (bundled / "manifest.json").exists() else PAGES.parents[1] / "extension"
+
+
+def extension_zip(report_url: str, account: str) -> bytes:
+    """보고 주소와 계정을 deploy.json으로 넣은 확장. 압축을 풀어 크롬에 넣으면 따로 설정할 것이 없다."""
+    root = extension_dir()
+    if not (root / "manifest.json").exists():
+        raise FileNotFoundError(root)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for pattern in EXTENSION_FILES:
+            for file in sorted(root.glob(pattern)):
+                z.write(file, "garigae-extension/" + file.relative_to(root).as_posix())
+        z.writestr(
+            "garigae-extension/deploy.json",
+            json.dumps({"reportUrl": report_url, "account": account}, ensure_ascii=False, indent=2) + "\n",
+        )
+    return out.getvalue()
 
 
 class Store:
@@ -114,6 +144,12 @@ class Store:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(int(now), event, account, site, ip, c, v) for c, v in findings],
             )
+
+    def seen(self, account: str, since: int) -> bool:
+        """그 계정의 보고가 since 뒤에 들어왔는지. 직원 PC의 설치 마법사가 연결을 확인할 때 쓴다."""
+        return bool(self._query(
+            "SELECT 1 FROM finding WHERE account = ? AND ts >= ? LIMIT 1", [account, since]
+        ))
 
     def _where(self, since: int, filters: Dict[str, str], skip: str = "") -> Tuple[str, list]:
         clauses, args = ["ts >= ?"], [since]
@@ -239,6 +275,34 @@ def save_settings(directory: Path, data: dict) -> None:
         f.write(json.dumps(data, indent=2) + "\n")
 
 
+def _lock_path(directory: Path) -> Path:
+    return directory / "server.lock"
+
+
+def control(directory: Path, action: str = "status", timeout: float = 2.0) -> Optional[dict]:
+    """같은 PC에서 실행 중인 서버에 묻거나 시킨다. 실행 중이 아니면 None.
+
+    action: status(상태), setup(설정 마법사를 다시 엶), stop(끔).
+    """
+    try:
+        lock = json.loads(_lock_path(directory).read_text("utf-8"))
+        url = "%s://127.0.0.1:%d/api/control" % (lock["scheme"], lock["port"])
+        body = json.dumps({"token": lock["control"], "action": action}).encode("utf-8")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    handlers: list = [urllib.request.ProxyHandler({})]  # 이 PC 안의 요청은 프록시를 거치지 않는다.
+    if url.startswith("https"):
+        # 직접 만든 인증서일 수 있다. 이 PC 안에서만 오가는 요청이라 확인하지 않는다.
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    request = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(*handlers).open(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _lan_address() -> str:
     """다른 PC가 이 PC를 부를 때 쓸 주소. 실제로 아무것도 보내지 않는다."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -266,6 +330,8 @@ class App:
         self.fixed_host = host
         self.fixed_keep_days = keep_days
         self.setup_token = secrets.token_urlsafe(18) if setup or not self.configured else None
+        # 같은 PC의 garigae 명령만 아는 값. server.lock에 적어 둔다.
+        self.control = secrets.token_urlsafe(18)
         self.sessions: Dict[str, float] = {}
         self.failures: Dict[str, Tuple[int, float]] = {}
         self.lock = threading.Lock()
@@ -299,6 +365,36 @@ class App:
     @property
     def report_url(self) -> str:
         return self.url("/report/" + self.settings["report_key"], external=True)
+
+    @property
+    def join_url(self) -> str:
+        """직원 PC에서 열 확장 설치 마법사의 주소."""
+        return self.url("/join/" + self.settings["report_key"], external=True)
+
+    @property
+    def setup_url(self) -> Optional[str]:
+        return self.url("/setup?token=" + self.setup_token) if self.setup_token else None
+
+    def status(self) -> dict:
+        return {
+            "configured": self.configured,
+            "setupUrl": self.setup_url,
+            "dashboardUrl": self.url("/"),
+            "joinUrl": self.join_url,
+            "scope": "local" if self.host in LOCAL_HOSTS else "lan",
+        }
+
+    def write_lock(self) -> None:
+        fd = os.open(str(_lock_path(self.directory)), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "port": self.port, "scheme": self.scheme,
+                       "control": self.control}, f)
+
+    def remove_lock(self) -> None:
+        try:
+            _lock_path(self.directory).unlink()
+        except OSError:
+            pass
 
     def locked(self, ip: str) -> bool:
         now = time.time()
@@ -411,6 +507,44 @@ class Handler(BaseHTTPRequestHandler):
             token.encode("utf-8"), expected.encode("utf-8")
         )
 
+    def _key_ok(self, key: str) -> bool:
+        return hmac.compare_digest(key.encode("utf-8"), self.app.settings["report_key"].encode("utf-8"))
+
+    def _join(self, rest: str, query: Dict[str, List[str]]) -> None:
+        """직원 PC의 확장 설치 마법사. 보고 키를 아는 사람만 연다."""
+        app = self.app
+        key, _, what = rest.partition("/")
+        if not self._key_ok(key):
+            return self._send(404, b"not found")
+        if what == "":
+            return self._page("join.html")
+        try:
+            account = _clean(query.get("account", [""])[0], 100)
+        except ValueError:
+            account = ""
+        if not account:
+            return self._json(400, {"error": "이름을 입력하세요."})
+        if what == "status":
+            try:
+                since = int(query.get("since", ["0"])[0])
+            except ValueError:
+                since = 0
+            now = int(time.time())
+            return self._json(200, {"now": now, "connected": bool(since) and app.store.seen(account, since)})
+        if what == "extension.zip":
+            # 이 화면을 연 주소가 곧 그 PC에서 서버에 닿는 주소다. 서버 PC에서 열었으면 사내 주소를 넣는다.
+            host = self.headers.get("Host", "")
+            report_url = app.report_url
+            if HOST.match(host) and host.rsplit(":", 1)[0] not in LOCAL_HOSTS:
+                report_url = f"{app.scheme}://{host}/report/{key}"
+            try:
+                body = extension_zip(report_url, account)
+            except OSError:
+                return self._json(404, {"error": "이 서버에는 확장 파일이 들어 있지 않습니다."})
+            return self._send(200, body, "application/zip",
+                              {"Content-Disposition": 'attachment; filename="garigae-extension.zip"'})
+        return self._send(404, b"not found")
+
     def _filters(self, query: Dict[str, List[str]]) -> Tuple[int, Dict[str, str]]:
         try:
             days = int(query.get("days", ["30"])[0])
@@ -437,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                 "keepDaysFixed": app.fixed_keep_days is not None,
                 "minPassword": MIN_PASSWORD,
             })
+        if url.path.startswith("/join/"):
+            return self._join(url.path[len("/join/"):], query)
         if url.path == "/login":
             if not app.configured:
                 return self._redirect("/setup")
@@ -454,6 +590,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/data":
             data = app.store.summary(days, filters)
             data["reportUrl"] = app.report_url
+            data["joinUrl"] = app.join_url
             data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"
             return self._json(200, data)
         since = int((datetime.now() - timedelta(days=days - 1))
@@ -508,11 +645,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {}, self._cookie("", 0))
         if path == "/api/setup":
             return self._setup()
+        if path == "/api/control":
+            return self._control()
 
         prefix, _, key = path.rpartition("/")
-        if prefix != "/report" or not hmac.compare_digest(
-            key.encode("utf-8"), app.settings["report_key"].encode("utf-8")
-        ):
+        if prefix != "/report" or not self._key_ok(key):
             return self._send(404, b"not found")
         body = self._body()
         if body is None:
@@ -538,6 +675,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(401, {"error": "비밀번호가 맞지 않습니다."})
         return self._json(200, {}, self._cookie(app.login(), SESSION_SECONDS))
 
+    def _control(self) -> None:
+        """같은 PC의 garigae 명령이 보내는 요청. server.lock의 값을 알아야 한다."""
+        app = self.app
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return self._send(404, b"not found")
+        data = self._form()
+        if data is None:
+            return None
+        token = data.get("token")
+        if not isinstance(token, str) or not hmac.compare_digest(
+            token.encode("utf-8"), app.control.encode("utf-8")
+        ):
+            return self._send(404, b"not found")
+        action = data.get("action")
+        if action == "setup":
+            app.setup_token = secrets.token_urlsafe(18)
+        self._json(200, app.status())
+        if action == "stop":
+            app.restart = False
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+        return None
+
     def _setup(self) -> None:
         app = self.app
         data = self._form()
@@ -558,7 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
 
         restart = app.apply_setup(password, scope, keep_days)
-        self._json(200, {"reportUrl": app.report_url, "scope": scope, "restart": restart},
+        self._json(200, {"reportUrl": app.report_url, "joinUrl": app.join_url, "scope": scope,
+                         "restart": restart},
                    self._cookie(app.login(), SESSION_SECONDS))
         print("\n설정을 마쳤습니다.", flush=True)
         if restart:
@@ -581,12 +741,12 @@ class Server(ThreadingHTTPServer):
 
 def _announce(app: App) -> None:
     if app.setup_token:
-        print(f"  설정 마법사  {app.url('/setup?token=' + app.setup_token)}")
+        print(f"  설정 마법사  {app.setup_url}")
         print("               브라우저에서 이 주소를 열어 설정을 마치세요.")
     if app.configured:
         print(f"  현황판       {app.url('/')}")
-        print(f"  보고 주소    {app.report_url}")
-        print("               브라우저 확장의 '보고 주소'에 넣습니다.")
+        print(f"  확장 설치    {app.join_url}")
+        print("               직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다.")
         if app.host in LOCAL_HOSTS:
             print("               지금은 이 PC에서 온 보고만 받습니다.")
     print(f"  저장 위치    {app.directory}", flush=True)
@@ -622,6 +782,7 @@ def main(argv: List[str]) -> int:
     p.add_argument("--setup", action="store_true",
                    help="설정 마법사를 다시 엶. 비밀번호를 잊었을 때도 씀")
     p.add_argument("--no-browser", action="store_true", help="설정 마법사를 브라우저로 자동으로 열지 않음")
+    p.add_argument("--stop", action="store_true", help="이 PC에서 실행 중인 관리 서버를 끔")
     p.add_argument("--host", default=None,
                    help="받을 주소를 직접 정함. 정하면 마법사에서 바꿀 수 없음 (예: 0.0.0.0)")
     p.add_argument("--keep-days", type=int, default=None, metavar="N",
@@ -636,6 +797,23 @@ def main(argv: List[str]) -> int:
 
     directory = args.data or config.path().parent
     directory.mkdir(parents=True, exist_ok=True)
+    if args.stop:
+        if control(directory, "stop") is None:
+            print("실행 중인 관리 서버가 없습니다.")
+            return 1
+        print("관리 서버를 껐습니다.")
+        return 0
+    running = control(directory, "setup" if args.setup else "status")
+    if running:
+        # 자동 실행으로 이미 떠 있는 서버가 있다. 하나 더 띄우지 않는다.
+        print("관리 서버가 이미 실행 중입니다. 끄려면 garigae serve --stop을 실행하세요.")
+        if running.get("setupUrl"):
+            print(f"  설정 마법사  {running['setupUrl']}")
+            if not args.no_browser:
+                webbrowser.open(running["setupUrl"])
+        else:
+            print(f"  현황판       {running.get('dashboardUrl')}")
+        return 0 if args.setup else 1
     settings = load_settings(directory)
     store = Store(directory / "reports.db")
     app = App(directory, settings, store, port=args.port, host=args.host, keep_days=args.keep_days,
@@ -646,11 +824,17 @@ def main(argv: List[str]) -> int:
         store.close()
         raise
     save_settings(directory, settings)  # 보고 키를 남긴다.
+    app.write_lock()
 
+    try:
+        # 로그아웃하거나 운영체제가 끝내라고 할 때도 Ctrl+C처럼 정리하고 끝낸다.
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    except ValueError:
+        pass  # 주 스레드가 아니면 등록할 수 없다.
     print("garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요.")
     _announce(app)
     if app.setup_token and not args.no_browser:
-        url = app.url("/setup?token=" + app.setup_token)
+        url = app.setup_url
         threading.Thread(target=lambda: webbrowser.open(url), daemon=True).start()
 
     try:
@@ -668,6 +852,7 @@ def main(argv: List[str]) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        app.remove_lock()
         store.close()
     return 0
 

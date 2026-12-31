@@ -34,8 +34,15 @@ Issues = "https://github.com/MartinDog/garigae/issues"
 [project.scripts]
 garigae = "garigae.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["garigae", "garigae.extension", "garigae.extension.icons"]
+
+# 관리 서버가 직원 PC에 내려 줄 수 있게 브라우저 확장도 함께 넣는다.
+[tool.setuptools.package-dir]
+garigae = "src/garigae"
+"garigae.extension" = "extension"
 
 [tool.setuptools.package-data]
 garigae = ["*.html", "*.css"]
+"garigae.extension" = ["manifest.json", "managed_schema.json", "*.js", "*.html"]
+"garigae.extension.icons" = ["*.png"]

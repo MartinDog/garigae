@@ -103,11 +103,11 @@
 
   <section id="step3" hidden>
     <h2>확장을 연결하세요</h2>
-    <p>설정을 저장했습니다. 이제 각 PC의 브라우저 확장에 아래 주소를 넣습니다.</p>
+    <p>설정을 저장했습니다. 이제 <span id="where">각 직원 PC</span>의 크롬에서 아래 주소를 엽니다.</p>
     <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
     <ol>
-      <li>직원 PC의 크롬에서 garigae 확장의 <b>옵션</b>을 엽니다.</li>
-      <li><b>보고 주소</b>에 위 주소를 붙여넣고, <b>계정</b>에 그 직원을 알아볼 이름을 적습니다.</li>
+      <li>주소를 열면 <b>확장 설치 마법사</b>가 나옵니다.</li>
+      <li>이름을 적고 확장을 내려받아 크롬에 넣습니다. 보고 주소는 이미 들어 있습니다.</li>
       <li>챗봇 입력창에 가짜 전화번호(예: 010-1234-5678)를 입력하고 보내 봅니다.</li>
     </ol>
     <div class="status" id="status" role="status"><span class="pulse"></span><span id="status-text">첫 보고를 기다리는 중입니다…</span></div>
@@ -204,7 +204,8 @@ $("step2").addEventListener("submit", async (e) => {
         try { await fetchData(); break; } catch (err) { /* 아직 열리지 않았다 */ }
       }
     }
-    $("report").textContent = result.reportUrl;
+    $("report").textContent = result.joinUrl;
+    if (result.scope === "local") $("where").textContent = "이 PC";
     if (result.scope === "lan") {
       $("firewall").textContent = `보고가 오지 않으면 이 PC의 방화벽이 ${new URL(result.reportUrl).port}번 포트를 막고 있지 않은지 확인하세요.`;
       $("firewall").hidden = false;

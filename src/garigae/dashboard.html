@@ -184,7 +184,8 @@
     </section>
 
     <section class="card">
-      <h2>확장에 넣을 보고 주소</h2>
+      <h2>직원 PC에 확장 설치</h2>
+      <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 보고 주소와 이름이 들어간 확장을 내려받아 넣습니다.</p>
       <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
       <p class="note" id="report-note"></p>
     </section>
@@ -581,7 +582,7 @@ function render() {
   renderRanked("by-site", "site", data.sites);
   renderRecent();
 
-  $("report").textContent = data.reportUrl;
+  $("report").textContent = data.joinUrl;
   $("report-note").textContent =
     (data.scope === "local" ? "지금은 이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 서버를 garigae serve --setup으로 다시 실행해 범위를 바꾸세요. " : "")
     + (data.keepDays > 0 ? `내역은 ${fmt(data.keepDays)}일 동안 보관한 뒤 지웁니다.` : "내역을 지우지 않고 보관합니다.");

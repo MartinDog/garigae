@@ -138,7 +138,7 @@ def _run(argv: List[str]) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    # 이름이 config, hook, serve인 파일은 ./config처럼 경로로 적는다.
+    # 이름이 config, hook, serve, autostart인 파일은 ./config처럼 경로로 적는다.
     if argv[:1] == ["hook"]:
         return hook.main()  # 실패하면 Claude Code가 프롬프트를 막도록 예외를 그대로 둔다.
     try:
@@ -148,6 +148,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from . import server  # 훅이 느려지지 않게, 쓸 때만 불러온다.
 
             return server.main(argv[1:])
+        if argv[:1] == ["autostart"]:
+            from . import autostart
+
+            return autostart.main(argv[1:])
         return _run(argv)
     except clipboard.ClipboardError as e:
         print(f"garigae: 클립보드를 가리지 못했습니다. {e}", file=sys.stderr)

@@ -92,29 +92,67 @@ ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글�
 
 ## 관리 서버
 
-브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에서 명령 한 줄로 실행하고, 나머지 설정은 브라우저의 설정 마법사에서 합니다. Python만 있으면 되고 데이터베이스를 따로 설치하지 않습니다.
+브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에 설치 마법사로 설치하고, 직원 PC에는 서버가 띄워 주는 확장 설치 마법사로 확장을 넣습니다. 데이터베이스를 따로 설치하지 않습니다.
 
 ![garigae 현황판](docs/dashboard.png)
 
 *가짜 내역으로 찍은 화면입니다.*
 
-```console
-$ garigae serve
-garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요.
-  설정 마법사  http://127.0.0.1:8787/setup?token=...
+### 1. 관리 서버 설치 마법사
+
+현황판을 둘 PC에서 한 번 실행합니다. Python 확인, garigae 설치, 방화벽(Windows), 자동 실행 등록까지 차례로 묻고 진행합니다.
+
+**Windows** — PowerShell 창에 붙여넣습니다. 저장소를 내려받았으면 `install\server-install.bat`을 두 번 눌러도 됩니다.
+
+```powershell
+iwr -UseBasicParsing https://raw.githubusercontent.com/MartinDog/garigae/main/install/server-install.ps1 -OutFile "$env:TEMP\garigae-install.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\garigae-install.ps1"
 ```
 
-처음 실행하면 브라우저에 설정 마법사가 열립니다. 열리지 않으면 터미널에 나온 주소를 직접 엽니다.
+**macOS** — 터미널에 붙여넣습니다.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/server-install.sh | bash
+```
+
+| 단계 | 하는 일 |
+|---|---|
+| Python 확인 | 3.9 이상을 찾습니다. Windows에 없으면 winget으로 설치할지 묻습니다. |
+| garigae 설치 | 전용 폴더에 설치합니다. Windows는 `%LOCALAPPDATA%\garigae`, macOS는 `~/.garigae`입니다. |
+| 방화벽 (Windows) | 다른 PC의 보고를 받을 포트를 엽니다. 관리자 권한을 묻는 창이 뜹니다. |
+| 서버 시작 | PC를 켤 때마다 창 없이 자동으로 실행되게 등록하고, 바로 실행합니다. |
+
+이미 Python이 있고 직접 설치하려면 `pip install`한 뒤 `garigae serve`를 실행해도 됩니다. 자동 실행은 `garigae autostart on`으로 등록하고 `garigae autostart off`로 지웁니다.
+
+### 2. 설정 마법사
+
+설치가 끝나면 브라우저에 설정 마법사가 열립니다. 열리지 않으면 터미널에 나온 주소를 직접 엽니다.
 
 | 단계 | 하는 일 |
 |---|---|
 | 1. 비밀번호 | 현황판에 로그인할 관리자 비밀번호를 정합니다. |
 | 2. 받을 범위 | 이 PC의 보고만 받을지, 사내 다른 PC의 보고도 받을지 고릅니다. 내역을 보관할 기간도 정합니다. |
-| 3. 확장 연결 | 확장에 넣을 보고 주소를 보여 주고, 첫 보고가 들어오는지 확인합니다. |
+| 3. 확장 연결 | 직원 PC에서 열 주소를 보여 주고, 첫 보고가 들어오는지 확인합니다. |
 
 ![설정 마법사](docs/setup-connect.png)
 
-설정을 마치면 현황판이 열립니다. 다음부터는 `garigae serve`만 실행하면 됩니다. 설정을 바꾸거나 비밀번호를 잊었으면 `garigae serve --setup`으로 마법사를 다시 엽니다.
+설정을 바꾸거나 비밀번호를 잊었으면 `garigae serve --setup`으로 마법사를 다시 엽니다. 서버를 끄려면 `garigae serve --stop`을 실행합니다.
+
+### 3. 직원 PC의 확장 설치 마법사
+
+직원 PC의 크롬에서 설정 마법사가 알려 준 주소(`http://서버-주소:8787/join/...`)를 엽니다. 현황판 아래쪽에도 같은 주소가 있습니다.
+
+| 단계 | 하는 일 |
+|---|---|
+| 1. 내려받기 | 이름을 적으면, 그 이름과 보고 주소가 들어 있는 확장을 내려받습니다. |
+| 2. 크롬에 넣기 | 압축을 풀고 `chrome://extensions`에서 폴더를 고릅니다. 화면이 순서를 알려 줍니다. |
+| 3. 확인 | 챗봇에 가짜 전화번호를 보내면, 서버가 보고를 받았는지 바로 보여 줍니다. |
+
+![확장 설치 마법사](docs/join.png)
+
+이렇게 넣은 확장은 이름과 보고 주소를 옵션에서 바꿀 수 없습니다. 크롬은 웹 스토어에 없는 확장을 프로그램이 대신 설치하지 못하게 막기 때문에, 폴더를 고르는 단계는 사람이 직접 해야 합니다. 직원이 확장을 지우지 못하게 하려면 [회사에서 강제 적용하기](extension/README.md#회사에서-강제-적용하기)를 보세요.
+
+### 현황판
 
 현황판에서는 날짜별 건수, 개인정보와 키·비밀번호의 비율, 종류·계정·사이트별 순위, 최근 내역을 봅니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있고 CSV로 내려받을 수 있습니다.
 
@@ -136,7 +174,7 @@ garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요
 - 보고 주소를 아는 사람은 가짜 보고를 보낼 수 있습니다. 보고 주소로는 현황판을 볼 수 없습니다.
 - 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
 - 직원의 사용 내역을 모으는 기능입니다. 직원에게 알리고, 개인정보 보호 관련 법에 맞는지 확인한 뒤 쓰세요.
-- Linux에서 확인했습니다. macOS와 Windows, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 확인하지 못했습니다.
+- Linux에서 확인했습니다. Windows와 macOS의 설치 마법사와 자동 실행, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 실제 PC에서 확인하지 못했습니다. 문제가 있으면 이슈로 알려 주세요.
 
 ## 설정
 
@@ -225,7 +263,7 @@ A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [ex
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
 
 It is rule-based and does not find names, addresses, bank account numbers or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 

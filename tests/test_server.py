@@ -1,5 +1,6 @@
 """관리 서버 시험. 실제로 포트를 열고 요청을 보낸다."""
 
+import io
 import json
 import os
 import sys
@@ -10,6 +11,7 @@ import unittest
 from unittest import mock
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -382,7 +384,8 @@ class Setup(Http):
         token = self.app.setup_token
         status, result = self.setup()
         self.assertEqual(status, 200)
-        self.assertEqual(result, {"reportUrl": self.report_url, "scope": "local", "restart": False})
+        self.assertEqual(result, {"reportUrl": self.report_url, "joinUrl": self.app.join_url,
+                                  "scope": "local", "restart": False})
         self.assertEqual(self.data()["keepDays"], 30)  # 바로 로그인된 상태다
         saved = (self.directory / "server.json").read_text("utf-8")
         self.assertNotIn(PASSWORD, saved)
@@ -422,6 +425,132 @@ class Setup(Http):
         status, result = self.setup(scope="lan", keepDays=365)
         self.assertEqual((status, result["scope"], result["restart"]), (200, "local", False))
         self.assertEqual((self.app.host, self.app.keep_days), ("127.0.0.1", 7))
+
+
+class Join(Http):
+    """직원 PC의 확장 설치 마법사."""
+
+    def setUp(self):
+        super().setUp()
+        self.join = "/join/" + self.app.settings["report_key"]
+
+    def test_needs_the_report_key(self):
+        self.assertEqual(self.request("/join/wrong")[0], 404)
+        self.assertEqual(self.request("/join/wrong/extension.zip?account=kim")[0], 404)
+        self.assertEqual(self.request("/join/wrong/status?account=kim")[0], 404)
+        self.assertEqual(self.request(self.join + "/other")[0], 400)
+        self.assertEqual(self.request(self.join + "/other?account=kim")[0], 404)
+
+    def test_page_needs_no_login(self):
+        status, headers, body = self.request(self.join)
+        html = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("garigae 확장 설치 마법사", html)
+        self.assertNotIn("{{", html)
+        self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+        self.assertNotIn("innerHTML", (server.PAGES / "join.html").read_text("utf-8"))
+
+    def unzip(self, path):
+        status, headers, body = self.request(path)
+        self.assertEqual(status, 200)
+        self.assertIn("garigae-extension.zip", headers["Content-Disposition"])
+        return zipfile.ZipFile(io.BytesIO(body))
+
+    def test_download_has_name_and_address_inside(self):
+        z = self.unzip(self.join + "/extension.zip?account=%EA%B9%80%EC%B2%A0%EC%88%98")
+        names = set(z.namelist())
+        for name in ("manifest.json", "background.js", "content.js", "rules.js", "settings.js",
+                     "options.html", "icons/128.png", "deploy.json"):
+            self.assertIn("garigae-extension/" + name, names)
+        self.assertFalse([n for n in names if "/test/" in n or n.endswith(".md")])
+        deploy = json.loads(z.read("garigae-extension/deploy.json").decode("utf-8"))
+        # 서버 PC(127.0.0.1)에서 내려받아 나눠 줘도 다른 PC가 쓸 주소가 들어간다.
+        self.assertEqual(deploy, {"reportUrl": self.app.report_url, "account": "김철수"})
+
+    def test_download_uses_the_address_the_pc_reached(self):
+        path = self.join + "/extension.zip?account=kim"
+        req = urllib.request.Request(self.base + path, headers={"Host": "192.168.0.10:8787"})
+        with OPENER.open(req, timeout=5) as res:
+            z = zipfile.ZipFile(io.BytesIO(res.read()))
+        deploy = json.loads(z.read("garigae-extension/deploy.json").decode("utf-8"))
+        self.assertEqual(deploy["reportUrl"],
+                         "http://192.168.0.10:8787/report/" + self.app.settings["report_key"])
+        req = urllib.request.Request(self.base + path, headers={"Host": 'evil"}/<x>'})
+        with OPENER.open(req, timeout=5) as res:
+            z = zipfile.ZipFile(io.BytesIO(res.read()))
+        self.assertEqual(json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"], self.app.report_url)
+
+    def test_download_needs_a_name(self):
+        self.assertEqual(self.request(self.join + "/extension.zip")[0], 400)
+        self.assertEqual(self.request(self.join + "/extension.zip?account=%20")[0], 400)
+
+    def test_status_turns_connected_after_that_account_reports(self):
+        def status(query):
+            return json.loads(self.request(self.join + "/status?" + query)[2])
+
+        first = status("account=kim")
+        self.assertFalse(first["connected"])
+        since = first["now"]
+        self.report(dict(REPORT, account="lee"))
+        self.assertFalse(status("account=kim&since=%d" % since)["connected"])
+        self.report()
+        self.assertTrue(status("account=kim&since=%d" % since)["connected"])
+        self.assertFalse(status("account=kim&since=%d" % (since + 3600))["connected"])
+        self.assertFalse(status("account=kim&since=abc")["connected"])
+
+    def test_dashboard_gets_the_join_address(self):
+        self.login()
+        self.assertEqual(self.data()["joinUrl"], self.base + self.join)
+
+
+class Control(Http):
+    """같은 PC의 garigae 명령이 실행 중인 서버에 묻거나 시키는 길."""
+
+    def setUp(self):
+        super().setUp()
+        self.app.write_lock()
+        self.addCleanup(self.app.remove_lock)
+
+    def test_lock_file_is_private(self):
+        lock = self.directory / "server.lock"
+        self.assertEqual(json.loads(lock.read_text("utf-8"))["port"], self.app.port)
+        if os.name == "posix":
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+
+    def test_status(self):
+        status = server.control(self.directory)
+        self.assertEqual((status["configured"], status["setupUrl"]), (True, None))
+        self.assertEqual(status["dashboardUrl"], self.base + "/")
+        self.assertTrue(status["joinUrl"].endswith("/join/" + self.app.settings["report_key"]))
+
+    def test_setup_reopens_the_wizard(self):
+        self.assertIsNone(self.app.setup_token)
+        status = server.control(self.directory, "setup")
+        self.assertEqual(status["setupUrl"], self.base + "/setup?token=" + self.app.setup_token)
+
+    def test_stop(self):
+        self.assertIsNotNone(server.control(self.directory, "stop"))
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertFalse(self.app.restart)
+        self.assertIsNone(server.control(self.directory))  # 꺼진 뒤에는 답이 없다.
+
+    def test_needs_the_value_in_the_lock_file(self):
+        body = {"token": "guess", "action": "stop"}
+        self.assertEqual(self.request("/api/control", json_body=body)[0], 404)
+        self.assertEqual(self.request("/api/control", json_body={"action": "stop"})[0], 404)
+        self.assertEqual(self.request("/api/control", data=json.dumps(
+            {"token": self.app.control, "action": "stop"}).encode())[0], 415)
+        self.assertTrue(self.thread.is_alive())
+
+    def test_no_server_no_answer(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(server.control(Path(d)))
+            (Path(d) / "server.lock").write_text("not json", "utf-8")
+            self.assertIsNone(server.control(Path(d)))
+            (Path(d) / "server.lock").write_text(json.dumps(
+                {"pid": 1, "port": 9, "scheme": "http", "control": "x"}), "utf-8")
+            self.assertIsNone(server.control(Path(d), timeout=1))
 
 
 class Cli(unittest.TestCase):
