@@ -55,6 +55,12 @@ test("조건에 맞는 것만 가린다", () => {
   assert.strictEqual(new Masker().mask("a@x.com 010-1234-5678", (f) => f.label === "PHONE"), "a@x.com <PHONE_1>");
 });
 
+test("한 번 가린 이름은 단서가 없어도 가린다", () => {
+  const masker = new Masker();
+  assert.strictEqual(masker.mask("담당자: 홍길동"), "담당자: <NAME_1>");
+  assert.strictEqual(masker.mask("홍길동이 보냈나요?"), "<NAME_1>이 보냈나요?");
+});
+
 test("다시 가려도 결과가 같다", () => {
   for (const [input] of cases.mask) {
     const once = new Masker().mask(fill(input));
@@ -81,6 +87,8 @@ test("보고용 값은 일부만 보인다", () => {
     BRN: "123-45-67891",
     ACCOUNT: "110-123-456789",
     PHONE: "+82 10-1234-5678",
+    NAME: "홍길동",
+    ADDRESS: "서울시 강남구 테헤란로 123",
     WORD: "프로젝트 가온",
   };
   assert.deepStrictEqual(Object.keys(samples), LABELS);
@@ -94,6 +102,9 @@ test("보고용 값은 일부만 보인다", () => {
   assert.strictEqual(hint("RRN", "900101-1234567"), "900101-1******");
   assert.strictEqual(hint("CARD", "4111 1111 1111 1111"), "4111-****-****-1111");
   assert.strictEqual(hint("PHONE", "+82 10-1234-5678"), "010-****-5678");
+  assert.strictEqual(hint("PHONE", "02-123-4567"), "02-****-4567");
+  assert.strictEqual(hint("NAME", "홍길동"), "홍**");
+  assert.strictEqual(hint("ADDRESS", "서울시 강남구 테헤란로 123"), "서울 ***");
   assert.strictEqual(hint("BRN", "123-45-67891"), "123-**-*****");
   assert.strictEqual(hint("ACCOUNT", "110-123-456789"), "****6789");
   assert.strictEqual(hint("WORD", "프로젝트 가온"), "프******");
@@ -102,7 +113,7 @@ test("보고용 값은 일부만 보인다", () => {
 
 test("큰 입력도 빠르게 처리한다", () => {
   const start = Date.now();
-  for (const chunk of ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자"]) {
+  for (const chunk of ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자", "이름,", "홍길동 ", "이름,주소\n홍길동,서울시 강남구\n", "서울 강남구 ", "가", "가구 ", "담당자: "]) {
     new Masker().mask(chunk.repeat(Math.floor(300000 / chunk.length)));
   }
   assert.ok(Date.now() - start < 20000);

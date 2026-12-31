@@ -2,8 +2,10 @@ import re
 from dataclasses import dataclass
 from typing import Collection, Dict, List, Set, Tuple
 
-from .rules import LABELS, RULES, WORD, word_pattern
+from .rules import LABELS, RULES, WORD, _address_key, table_values, word_pattern
 
+# 다른 곳에서도 찾아볼 이름의 수. 수만 줄의 명단에서 느려지지 않게 한다.
+MAX_NAMES = 500
 _PLACEHOLDER = re.compile(r"<(?:%s)_[0-9]+>" % "|".join(LABELS))
 
 
@@ -28,6 +30,17 @@ def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> 
                 continue
             start, end = match.span(group)
             found.append(Finding(rule.label, start, end, rule.key(value)))
+
+    for label, start, end in table_values(text):
+        if label not in skip:
+            value = text[start:end]
+            found.append(Finding(label, start, end, _address_key(value) if label == "ADDRESS" else value))
+    if "NAME" not in skip:
+        # 한 번 이름으로 찾은 말은 단서가 없는 곳에서도 찾는다.
+        names = list(dict.fromkeys(f.key for f in found if f.label == "NAME" and len(f.key) > 2))[:MAX_NAMES]
+        if names:
+            for match in re.finditer("|".join(map(re.escape, names)), text):
+                found.append(Finding("NAME", *match.span(), match.group()))
 
     pattern = word_pattern(words) if words and WORD not in skip else None
     if pattern:

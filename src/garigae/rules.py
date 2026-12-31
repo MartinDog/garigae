@@ -7,7 +7,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Callable, Iterable, Optional, Pattern
+from typing import Callable, Iterable, Iterator, Optional, Pattern, Tuple
 
 
 def _digits(value: str) -> str:
@@ -59,6 +59,74 @@ _BANKS = (
     "우체국|새마을금고|카카오뱅크|카카오|토스뱅크|토스|케이뱅크|아이엠뱅크|KB|NH|IBK|SC|KDB|MG"
 )
 _ACCOUNT_NUMBER = r"[0-9]{2,6}(?:-[0-9]{1,8}){1,4}"
+
+
+# 이름처럼 보이지만 이름이 아닌 말. 앞의 것은 이 말로 시작하면, 뒤의 것은 똑같으면 뺀다.
+_NOT_NAME_START = tuple("이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split())
+_NOT_NAME = frozenset("이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간".split())
+_NOT_CITY = tuple(word + " " for word in "다시 즉시 혹시 역시 잠시 동시 표시 임시 일시 정시 당시 반드시 무시 제시 공시 요구 연구 친구 누구 가구 기구 도구 입구 출구 청구 복구 욕구 야구 축구 농구".split())
+
+# 표에서 이름과 주소가 들어 있는 칸의 제목
+_NAME_HEADS = frozenset("이름 성명 성함 고객명 회원명 직원명 사원명 환자명 학생명 담당자 담당자명 대표자 대표자명 예금주 수취인 수령인 신청인 신청자 계약자 작성자 받는분 받는사람 보내는분 보내는사람 고객이름 회원이름 직원이름".split())
+_ADDRESS_HEADS = frozenset("주소 자택주소 집주소 배송지 배송주소 배송지주소 거주지 소재지 사업장주소 회사주소 도로명주소 지번주소 address".split())
+_NAME_CELL = re.compile(r"[가-힣]{2,5}|[가-힣] [가-힣]{1,3}|[A-Za-z][A-Za-z.'-]*(?: [A-Za-z.'-]+){1,3}")
+
+
+def _valid_name(value: str) -> bool:
+    # "구매팀 과장", "이번달 고객"의 앞부분은 이름이 아니다.
+    return not (value in _NOT_NAME or value.startswith(_NOT_NAME_START) or value[-1] in "팀점들달팅님부급별의는를에적")
+
+
+def _valid_address(value: str) -> bool:
+    return not value.startswith(_NOT_CITY)  # "다시 위로 3"
+
+
+def _address_key(value: str) -> str:
+    return re.sub(r"[ ,]", "", value)
+
+
+def _cells(line: str, mark: str) -> list:
+    """표의 한 줄을 칸으로 나눈다. [(시작, 끝)]. 쉼표로 나눈 줄에서는 따옴표 안의 쉼표를 칸의 일부로 본다."""
+    cells, start, quoted = [], 0, False
+    for i, ch in enumerate(line):
+        if ch == '"' and mark == ",":
+            quoted = not quoted
+        elif ch == mark and not quoted:
+            cells.append((start, i))
+            start = i + 1
+    cells.append((start, len(line)))
+    return cells
+
+
+def table_values(text: str) -> Iterator[Tuple[str, int, int]]:
+    """엑셀에서 복사한 표나 CSV에서 제목이 이름이나 주소인 칸의 값을 찾는다. (종류, 시작, 끝)"""
+    heads: dict = {}
+    mark, width, at = "", 0, 0
+    for line in text.split("\n"):
+        begin, at = at, at + len(line) + 1
+        if len(line) > 10000:
+            heads = {}
+            continue
+        cells = _cells(line, mark) if heads else []
+        if heads and len(cells) == width:
+            for i, label in heads.items():
+                a, b = cells[i]
+                value = line[a:b].strip(' "\r')
+                a += line[a:b].find(value)
+                if _NAME_CELL.fullmatch(value) if label == "NAME" else len(value) >= 5 and not value.startswith("<"):
+                    yield label, begin + a, begin + a + len(value)
+            continue
+        heads = {}
+        for sign in "\t|,":
+            if sign not in line:
+                continue
+            cells = _cells(line, sign)
+            titles = [line[a:b].strip(' "\r').replace(" ", "").lower() for a, b in cells]
+            heads = {i: "NAME" if t in _NAME_HEADS else "ADDRESS" for i, t in enumerate(titles)
+                     if t in _NAME_HEADS or t in _ADDRESS_HEADS}
+            if heads:
+                mark, width = sign, len(cells)
+                break
 
 
 @dataclass(frozen=True)
@@ -184,6 +252,19 @@ RULES = [
         ),
         key=_phone_key,
     ),
+    # 유선전화는 지역번호 뒤에 하이픈이나 괄호가 있을 때만 찾는다.
+    Rule("PHONE", re.compile(r"(?<![0-9A-Za-z-])\(?0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|50[2-8]?)[-)][ ]?[0-9]{3,4}-[0-9]{4}(?![0-9A-Za-z]|-[0-9])"), key=_phone_key),
+    # 이름에는 정해진 형식이 없다. 앞뒤에 이름이라는 단서가 있을 때만 찾는다.
+    # "이름: 홍길동", "name": "홍길동"
+    Rule("NAME", re.compile(r"""(?:이름|성명|성함|고객명|회원명|직원명|사원명|환자명|학생명|담당자명?|대표자명?|예금주|수취인|수령인|신청[인자]|계약자|작성자|받는 ?(?:분|사람)|보내는 ?(?:분|사람)|(?<![A-Za-z])[Nn][Aa][Mm][Ee])["'”’]?[ \t]*[:：=][ \t]*["'“‘]?(?P<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{1,2})(?=[^가-힣]|$|님|씨|입니다|이고|이며|이라|이에요|예요|은|는|이|가|을|를|의|과|와|에게|께|귀하|외)"""), valid=_valid_name),
+    # "이름은 홍길동입니다"
+    Rule("NAME", re.compile(r"""(?:이름|성명|성함)(?:은|는)[ \t]+(?P<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=입니다|이고|이며|이에요|예요|이라|님|씨|[.,\n]|$)"""), valid=_valid_name),
+    # "홍길동 과장님", "홍길동 씨"
+    Rule("NAME", re.compile(r"""(?<![가-힣])(?P<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=[ \t]?(?:님|씨)(?![가-힣]{2})|[ \t]{0,2}(?:대표|이사|상무|전무|부장|차장|과장|대리|사원|주임|팀장|실장|본부장|점장|원장|교수|선생|변호사|세무사|회계사|간호사|기사|매니저|고객|회원|환자|학생|어르신)(?:님|$|[^가-힣]|[은는이가을를의께]))"""), valid=_valid_name),
+    # "홍길동 010-1234-5678"
+    Rule("NAME", re.compile(r"""(?<![가-힣])(?P<value>(?:[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추]|남궁|황보|제갈|사공|선우|독고)[가-힣]{2})(?=[ \t,:/(|]{1,3}(?:\+?82[- .]?(?:\(0\)|0)?|0)1[016789][- .]?[0-9]{3,4}[- .]?[0-9]{4}(?![0-9A-Za-z]))"""), valid=_valid_name),
+    # 시·도나 시·군·구로 시작하고 도로명이나 동에 번지가 붙은 것. 뒤의 동·호수까지 가린다.
+    Rule("ADDRESS", re.compile(r"""(?<![가-힣0-9])(?:(?:(?:서울(?:특별시|시)?|(?:부산|대구|인천|광주|대전|울산)(?:광역시|시)?|세종(?:특별자치시|시)?|경기도?|강원(?:특별자치도|도)?|충청[남북]도|충[남북]|전라[남북]도|전북(?:특별자치도)?|전남|경상[남북]도|경[남북]|제주(?:특별자치도|도)?)[ ]{1,2}(?:[가-힣]{1,4}[시군구][ ]{1,2}){0,2}|[가-힣]{1,4}[시군구][ ]{1,2}[가-힣]{1,4}[시군구][ ]{1,2})(?:[가-힣0-9]{1,6}[읍면][ ]{1,2})?(?:[가-힣0-9·]{1,12}(?:(?<!으)로|길)(?:[ ]?[0-9]{1,4}(?:번|[가-라])?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?|(?:[가-힣0-9]{1,8}[동리]|[가-힣]{1,4}[0-9]가)[ ](?:산[ ]?)?[0-9]{1,5}(?:-[0-9]{1,5})?(?:번지)?)|[가-힣]{1,4}[시군구][ ]{1,2}(?:[가-힣0-9]{1,6}[읍면][ ]{1,2})?[가-힣0-9·]{1,12}(?:(?<!으)로|길)(?:[ ]?[0-9]{1,4}(?:번|[가-라])?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?)(?![0-9]|[ ]?(?:개|명|회|시|분|월|일|원|년|배|차|건|주|위|단|등|점|초|억|만|천|%|번(?!지|길)))(?:,?[ ]?(?:\([가-힣0-9 ,]{1,30}\)|[가-힣A-Za-z0-9]{1,20}(?:아파트|빌딩|타워|빌라|오피스텔|맨션|상가|APT)|[0-9A-Za-z가-힣]{1,5}동(?![가-힣])|(?:지하[ ]?)?[BF]?[0-9]{1,4}(?:층|호|F))(?![0-9])){0,5}"""), valid=_valid_address, key=_address_key),
 ]
 
 # 회사나 사용자가 정한 금칙어. 규칙이 아니라 설정에서 온다.
