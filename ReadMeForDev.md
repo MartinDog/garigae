@@ -310,6 +310,10 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 - 우연히 형식이 맞는 숫자나 이름처럼 보이는 말을 가릴 수 있습니다.
 - 이미 유출된 키는 가려도 소용없습니다. 즉시 폐기하고 재발급하세요.
 
+## 로드맵
+
+앞으로 넣을 기능과 넣지 않기로 한 기능은 [ROADMAP.md](ROADMAP.md)에 있습니다.
+
 ## English
 
 **garigae** ("가리개", Korean for *cover*) masks secrets and personal data in text before it leaves your machine.
