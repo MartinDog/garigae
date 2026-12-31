@@ -9,8 +9,8 @@
   const KEYS = ["actions", "expose", "files", "words", "account", "reportUrl"];
   // 가려서 보냄, 물어봄, 막음, 그대로 보냄
   const ACTIONS = ["mask", "warn", "block", "allow"];
-  // 첨부 파일. 검사하고 물어봄, 막음, 그대로 둠
-  const FILE_ACTIONS = ["warn", "block", "allow"];
+  // 첨부 파일. 검사하고 물어봄, 검사하지 못하는 파일은 막음, 모두 막음, 그대로 둠
+  const FILE_ACTIONS = ["warn", "strict", "block", "allow"];
   const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
   // 관리 서버의 보고 주소면 정책을 받을 주소를, 아니면 null을 돌려준다.

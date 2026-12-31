@@ -503,6 +503,21 @@ const tests = {
     assert.ok(!(await asking()));
     assert.deepStrictEqual(await got(), []);
 
+    // "검사한 파일만"이면 검사하지 못하는 파일은 묻지 않고 막고, 검사한 파일은 전처럼 묻는다.
+    const scan = path.join(folder, "scan.pdf");
+    fs.writeFileSync(scan, Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1, 2]));
+    await configure({ files: "strict" });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => document.getElementById("garigae-toast")?.remove());
+    await attach(scan, "letter.docx");
+    assert.ok(!(await asking()));
+    assert.deepStrictEqual(await got(), []);
+    assert.ok((await toast(page)).includes("검사할 수 없는 파일"), await toast(page));
+    await attach("letter.docx");
+    assert.ok(await asking());
+    await page.keyboard.press("Escape");
+    assert.deepStrictEqual(await got(), []);
+
     // 막기로 정한 종류가 들어 있으면 묻지 않고 막는다.
     await configure({ actions: { NAME: "block" } });
     await page.waitForTimeout(200);
@@ -512,9 +527,9 @@ const tests = {
 
     const text = reports.join();
     const sent = reports.splice(0).flatMap((r) => JSON.parse(r).findings).filter((f) => f.category !== "PHONE" || f.value !== "010-****-8888");
-    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 2개", "kept"], ["파일 1개", "blocked"], ["파일 1개", "blocked"]]
+    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 2개", "kept"], ["파일 1개", "blocked"], ["파일 2개", "blocked"], ["파일 1개", "blocked"]]
       .map(([value, result]) => ({ category: "FILE", value, result })), "파일에서 찾은 것은 보고하지 않는다");
-    assert.ok(!/members|letter|홍|list_|deal_|900101/.test(text));
+    assert.ok(!/members|letter|홍|list_|deal_|scan|900101/.test(text));
     await configure({ actions: {}, account: "", reportUrl: "" });
   },
 

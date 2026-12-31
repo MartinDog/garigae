@@ -243,12 +243,16 @@ $ garigae config --unword "프로젝트 가온" # 금칙어 삭제
 | `GITHUB_TOKEN` | GitHub 토큰 | `ghp_...`, `github_pat_...` |
 | `AWS_KEY` | AWS 액세스 키 ID | `AKIA...` |
 | `AWS_SECRET` | AWS 시크릿 액세스 키 | `aws_secret_access_key = ...` |
+| `API_KEY` | OpenAI·Anthropic·Google·Slack·Hugging Face·Stripe·GitLab 키, HTTP 헤더의 인증 토큰 | `sk-...`, `Authorization: Bearer ...` |
 | `URL_PASSWORD` | 접속 URL의 비밀번호 | `postgres://app:비밀번호@db/x` |
+| `PASSWORD` | 설정이나 코드에서 이름이 붙은 비밀번호·비밀값 | `DB_PASSWORD=...`, `"password": "..."`, `비밀번호: ...` |
 | `EMAIL` | 이메일 | `kim@example.com` |
 | `RRN` | 주민등록번호·외국인등록번호 | `900101-1234567` |
+| `PASSPORT` | 앞에 "여권"이 있는 여권번호 | `여권번호: M12345678`, 표의 "여권번호" 칸 |
 | `CARD` | 카드번호 | `4111 1111 1111 1111` |
 | `BRN` | 사업자등록번호 | `123-45-67891` |
 | `ACCOUNT` | 은행 이름이나 "계좌"가 앞뒤에 있는 계좌번호 | `국민은행 123456-01-234567` |
+| `DRIVER` | 운전면허번호 | `11-23-123456-78`, `면허번호 112312345678` |
 | `PHONE` | 국내 휴대폰 번호와 유선전화 | `010-1234-5678`, `02-123-4567` |
 | `NAME` | 단서가 있는 한국 이름 | `성명: 홍길동`, `홍길동 과장님`, 표의 "성명" 칸 |
 | `ADDRESS` | 도로명이나 번지가 있는 국내 주소 | `서울시 강남구 테헤란로 123, 4층`, 표의 "주소" 칸 |
@@ -282,7 +286,7 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 
 **모든 민감정보를 찾아내지는 못합니다.** 붙여넣기 전에 결과를 직접 확인하세요.
 
-- "이름:"이나 "과장님" 같은 단서가 없는 이름, 도로명이나 번지가 없는 주소, 하이픈이 없는 유선전화, 1588 같은 대표번호, 은행 이름이나 "계좌" 같은 말이 옆에 없는 계좌번호, 표에 없는 서비스의 키, `password=...` 같은 일반 비밀번호는 찾지 못합니다.
+- "이름:"이나 "과장님" 같은 단서가 없는 이름, 도로명이나 번지가 없는 주소, 하이픈이 없는 유선전화, 1588 같은 대표번호, 은행 이름이나 "계좌" 같은 말이 옆에 없는 계좌번호, 표에 없는 서비스의 키, `password=`처럼 이름이 붙지 않은 비밀번호, 앞에 "여권"이 없는 여권번호는 찾지 못합니다.
 - 우연히 형식이 맞는 숫자나 이름처럼 보이는 말을 가릴 수 있습니다.
 - 이미 유출된 키는 가려도 소용없습니다. 즉시 폐기하고 재발급하세요.
 
@@ -291,7 +295,7 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 **garigae** ("가리개", Korean for *cover*) masks secrets and personal data in text before it leaves your machine.
 
 - **Use it when** you paste logs or code into an AI chatbot, Slack or a GitHub issue, or when you want Claude Code to stop a prompt that contains a secret.
-- **Detects** private keys, JWTs, GitHub tokens, AWS keys, passwords in connection URLs, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked), business registration numbers (checksum-checked), bank account numbers next to a bank name or an account keyword, Korean phone numbers, Korean names and street addresses that come with a clue (a label, a title, a table header), and forbidden words you define.
+- **Detects** private keys, JWTs, GitHub tokens, AWS keys, API keys (OpenAI, Anthropic, Google, Slack, Hugging Face, Stripe, GitLab), passwords in connection URLs and in settings such as `DB_PASSWORD=...`, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked), passport numbers next to a passport keyword, Korean driver's license numbers, business registration numbers (checksum-checked), bank account numbers next to a bank name or an account keyword, Korean phone numbers, Korean names and street addresses that come with a clue (a label, a title, a table header), and forbidden words you define.
 - **Consistent placeholders**: the same value always becomes the same placeholder (`<EMAIL_1>`), so masked logs stay readable.
 - **Stays in-house**: detection runs locally and originals are never stored. Only the browser extension, and only when a report address is set, sends partially masked values to your own report server. No dependencies beyond the Python standard library.
 - **Configurable**: `garigae config --expose EMAIL` leaves a kind unmasked, `--word` adds a forbidden word; the CLI and the plugin share the setting.

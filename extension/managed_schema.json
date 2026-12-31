@@ -21,13 +21,22 @@
         "AWS_SECRET": {
           "type": "string"
         },
+        "API_KEY": {
+          "type": "string"
+        },
         "URL_PASSWORD": {
+          "type": "string"
+        },
+        "PASSWORD": {
           "type": "string"
         },
         "EMAIL": {
           "type": "string"
         },
         "RRN": {
+          "type": "string"
+        },
+        "PASSPORT": {
           "type": "string"
         },
         "CARD": {
@@ -37,6 +46,9 @@
           "type": "string"
         },
         "ACCOUNT": {
+          "type": "string"
+        },
+        "DRIVER": {
           "type": "string"
         },
         "PHONE": {
@@ -55,7 +67,7 @@
     },
     "files": {
       "title": "첨부 파일",
-      "description": "warn(물어보기), block(막기), allow(묻지 않음) 중에서 고릅니다. 적지 않으면 물어봅니다.",
+      "description": "warn(물어보기), strict(검사한 파일만), block(막기), allow(묻지 않음) 중에서 고릅니다. 적지 않으면 물어봅니다.",
       "type": "string"
     },
     "words": {

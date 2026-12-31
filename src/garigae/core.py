@@ -34,7 +34,8 @@ def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> 
     for label, start, end in table_values(text):
         if label not in skip:
             value = text[start:end]
-            found.append(Finding(label, start, end, _address_key(value) if label == "ADDRESS" else value))
+            key = _address_key(value) if label == "ADDRESS" else value.upper() if label == "PASSPORT" else value
+            found.append(Finding(label, start, end, key))
     if "NAME" not in skip:
         # 한 번 이름으로 찾은 말은 단서가 없는 곳에서도 찾는다.
         names = list(dict.fromkeys(f.key for f in found if f.label == "NAME" and len(f.key) > 2))[:MAX_NAMES]

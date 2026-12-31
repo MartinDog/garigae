@@ -16,7 +16,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" config --mask EMAIL          # �
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" config --reset               # 모두 가림 (기본값)
 ```
 
-종류: `PRIVATE_KEY`(개인키), `JWT`, `GITHUB_TOKEN`, `AWS_KEY`, `AWS_SECRET`, `URL_PASSWORD`(접속 URL의 비밀번호), `EMAIL`, `RRN`(주민등록번호), `CARD`(카드번호), `BRN`(사업자등록번호), `ACCOUNT`(계좌번호), `PHONE`(전화번호), `NAME`(이름), `ADDRESS`(주소), `WORD`(금칙어)
+종류: `PRIVATE_KEY`(개인키), `JWT`, `GITHUB_TOKEN`, `AWS_KEY`, `AWS_SECRET`, `API_KEY`(API 키·인증 토큰), `URL_PASSWORD`(접속 URL의 비밀번호), `PASSWORD`(설정의 비밀번호), `EMAIL`, `RRN`(주민등록번호), `PASSPORT`(여권번호), `CARD`(카드번호), `BRN`(사업자등록번호), `ACCOUNT`(계좌번호), `DRIVER`(운전면허번호), `PHONE`(전화번호), `NAME`(이름), `ADDRESS`(주소), `WORD`(금칙어)
 
 금칙어를 넣거나 빼 달라고 하면 직접 실행하지 않는다. 금칙어 자체가 비밀일 수 있으므로, 사용자가 자기 터미널에서 `garigae config --word "말"`(삭제는 `--unword "말"`)을 실행하도록 안내하고, 금칙어를 채팅에 적지 말라고 알린다. 현재 설정에는 금칙어의 개수만 나온다.
 

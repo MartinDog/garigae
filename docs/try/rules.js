@@ -45,6 +45,18 @@
     return d.length >= 10 && d.length <= 14 && !/^01[016789][0-9]{7,8}$/.test(d);
   }
 
+  // 설정이나 코드의 "password=" 뒤에 온 것이 실제 값처럼 보이는지. 코드의 식이나 변수 이름은 뺀다.
+  function secretLike(value) {
+    if (!/^[\x21-\x7e]+$/.test(value) || /[()[\]{}<>]/.test(value) || /^[$%]/.test(value)) return false;
+    if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(value)) return false; // os.environ, config.password
+    if (/^[/~.]|:\//.test(value)) return false; // 경로와 주소
+    // 글자, 숫자, 기호 가운데 둘 이상이 섞여 있어야 한다. my-app-secret 같은 이름은 글자뿐인 것으로 본다.
+    const kinds = [/[A-Za-z]/, /[0-9]/, /[^A-Za-z0-9_.-]/].filter((kind) => kind.test(value)).length;
+    return kinds >= 2;
+  }
+  const PASSPORT_CELL = /^(?:[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})$/;
+  const PASSPORT_HEADS = new Set("여권번호 여권 passport passportno passportnumber".split(" "));
+
   // 이름처럼 보이지만 이름이 아닌 말. 앞의 것은 이 말로 시작하면, 뒤의 것은 똑같으면 뺀다.
   const NOT_NAME_START =
     "이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split(" ");
@@ -103,9 +115,12 @@
         for (const [i, label] of heads) {
           const cell = line.slice(...cells[i]);
           const value = trim(cell);
-          if (label === "NAME" ? !NAME_CELL.test(value) : value.length < 5 || value.startsWith("<")) continue;
+          const fits = label === "NAME" ? NAME_CELL.test(value)
+            : label === "PASSPORT" ? PASSPORT_CELL.test(value) : value.length >= 5 && !value.startsWith("<");
+          if (!fits) continue;
           const start = begin + cells[i][0] + cell.indexOf(value);
-          found.push({ label, start, end: start + value.length, value, key: label === "ADDRESS" ? addressKey(value) : value });
+          const key = label === "ADDRESS" ? addressKey(value) : label === "PASSPORT" ? value.toUpperCase() : value;
+          found.push({ label, start, end: start + value.length, value, key });
         }
         continue;
       }
@@ -117,6 +132,7 @@
           const title = trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase();
           if (NAME_HEADS.has(title)) heads.push([i, "NAME"]);
           else if (ADDRESS_HEADS.has(title)) heads.push([i, "ADDRESS"]);
+          else if (PASSPORT_HEADS.has(title)) heads.push([i, "PASSPORT"]);
         });
         if (heads.length) {
           mark = sign;
@@ -155,8 +171,31 @@
         /secret_?access_?key["']?\s*[:=]\s*["']?(?<value>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/dgi,
     },
     {
+      label: "API_KEY", // OpenAI·Anthropic(sk-), Google(AIza), Slack(xox), Hugging Face(hf_), Stripe, GitLab
+      pattern:
+        /(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|[sr]k_live_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+      valid: (value) => /[0-9]/.test(value) && /[A-Za-z]/.test(value),
+    },
+    {
+      label: "API_KEY", // HTTP 헤더의 인증 토큰
+      pattern: /authorization["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?:bearer|basic|token)[ \t]{1,3}(?<value>[A-Za-z0-9._~+/=-]{8,512})/dgi,
+    },
+    {
       label: "URL_PASSWORD",
       pattern: /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@]{0,256}:(?<value>[^\s/]{1,512})@/dgi,
+    },
+    {
+      label: "PASSWORD", // DB_PASSWORD=..., "password": "...", 비밀번호: ...
+      pattern:
+        /(?:password|passwd|passphrase|pwd|비밀번호|암호)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?<value>[^\s"',;]{6,128})/dgi,
+      // 비밀번호는 숫자만으로 된 것도 흔하다.
+      valid: (value) => secretLike(value) || /^[0-9]{6,}$/.test(value),
+    },
+    {
+      label: "PASSWORD", // API_KEY=..., client_secret: ..., token = ...
+      pattern:
+        /(?:secret|token|api[_-]?key|access[_-]?key)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?<value>[^\s"',;]{8,128})/dgi,
+      valid: secretLike,
     },
     {
       label: "EMAIL",
@@ -170,6 +209,13 @@
       pattern: /(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])/g,
       valid: validRrn,
       key: digits,
+    },
+    {
+      label: "PASSPORT",
+      // 영문 한 글자와 숫자는 상품 번호에도 흔하다. 앞에 "여권"이 있을 때만 찾는다.
+      pattern:
+        /(?:여권|passport)(?:[ \t]{0,2}(?:번호|number|no\.?))?[ \t]{0,2}[:：=#-]?[ \t]{0,2}(?<value>[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})(?![0-9A-Za-z])/dgi,
+      key: (value) => value.toUpperCase(),
     },
     {
       label: "CARD",
@@ -208,6 +254,16 @@
       pattern:
         /(?<![0-9A-Za-z-])[0-9]{2,6}(?:-[0-9]{1,8}){1,4}(?=[ (]{0,3}(?:국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|우체국|새마을금고|카카오뱅크|카카오|토스뱅크|토스|케이뱅크|아이엠뱅크|KB|NH|IBK|SC|KDB|MG))/g,
       valid: validAccount,
+      key: digits,
+    },
+    {
+      label: "DRIVER", // 지역-연도-일련번호-확인번호
+      pattern: /(?<![0-9A-Za-z-])(?:1[1-9]|2[0-8])-[0-9]{2}-[0-9]{6}-[0-9]{2}(?![0-9A-Za-z]|-[0-9])/g,
+      key: digits,
+    },
+    {
+      label: "DRIVER", // 하이픈이 없으면 앞에 "면허"가 있을 때만 찾는다.
+      pattern: /면허[^0-9\n]{0,12}(?<value>(?:1[1-9]|2[0-8])-?[0-9]{2}-?[0-9]{6}-?[0-9]{2})(?![0-9A-Za-z]|-[0-9])/dg,
       key: digits,
     },
     {
@@ -264,12 +320,16 @@
     GITHUB_TOKEN: "GitHub 토큰",
     AWS_KEY: "AWS 액세스 키 ID",
     AWS_SECRET: "AWS 시크릿 액세스 키",
+    API_KEY: "API 키·인증 토큰",
     URL_PASSWORD: "접속 URL의 비밀번호",
+    PASSWORD: "설정의 비밀번호·비밀값",
     EMAIL: "이메일",
     RRN: "주민등록번호·외국인등록번호",
+    PASSPORT: "여권번호",
     CARD: "카드번호",
     BRN: "사업자등록번호",
     ACCOUNT: "계좌번호",
+    DRIVER: "운전면허번호",
     PHONE: "전화번호",
     NAME: "이름",
     ADDRESS: "주소",
@@ -421,7 +481,12 @@
       case "PRIVATE_KEY":
         return "(개인키)";
       case "URL_PASSWORD":
+      case "PASSWORD":
         return `(비밀번호 ${value.length}자)`;
+      case "PASSPORT":
+        return `${value[0].toUpperCase()}****${value.slice(-4).toUpperCase()}`;
+      case "DRIVER":
+        return `${d.slice(0, 2)}-${d.slice(2, 4)}-******-**`;
       case "EMAIL":
         return `${value[0]}***${value.slice(value.indexOf("@"))}`;
       case "RRN":

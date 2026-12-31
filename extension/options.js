@@ -1,7 +1,7 @@
 "use strict";
 
 const ACTION_NAMES = { mask: "가리기", warn: "물어보기", block: "막기", allow: "검사 안 함" };
-const FILE_NAMES = { warn: "물어보기", block: "막기", allow: "묻지 않음" };
+const FILE_NAMES = { warn: "물어보기", strict: "검사한 파일만", block: "막기", allow: "묻지 않음" };
 const $ = (id) => document.getElementById(id);
 
 async function show() {

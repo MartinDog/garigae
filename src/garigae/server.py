@@ -47,14 +47,16 @@ QUIET_DAYS = 7
 # 화면에 보여 줄 이름. 확장의 rules.js와 같다.
 NAMES = {
     "PRIVATE_KEY": "개인키", "JWT": "JWT", "GITHUB_TOKEN": "GitHub 토큰", "AWS_KEY": "AWS 액세스 키 ID",
-    "AWS_SECRET": "AWS 시크릿 액세스 키", "URL_PASSWORD": "접속 URL의 비밀번호", "EMAIL": "이메일",
-    "RRN": "주민등록번호·외국인등록번호", "CARD": "카드번호", "BRN": "사업자등록번호",
-    "ACCOUNT": "계좌번호", "PHONE": "전화번호", "NAME": "이름", "ADDRESS": "주소", "WORD": "금칙어",
+    "AWS_SECRET": "AWS 시크릿 액세스 키", "API_KEY": "API 키·인증 토큰", "URL_PASSWORD": "접속 URL의 비밀번호",
+    "PASSWORD": "설정의 비밀번호·비밀값", "EMAIL": "이메일", "RRN": "주민등록번호·외국인등록번호",
+    "PASSPORT": "여권번호", "CARD": "카드번호", "BRN": "사업자등록번호", "ACCOUNT": "계좌번호",
+    "DRIVER": "운전면허번호", "PHONE": "전화번호", "NAME": "이름", "ADDRESS": "주소", "WORD": "금칙어",
 }
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
 # 첨부 파일을 다루는 방법. 물어보기는 읽을 수 있는 파일을 검사한 뒤에 묻는다.
-FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음"}
+# strict는 물어보되, 내용을 검사하지 못하는 파일은 막는다.
+FILE_NAMES = {"warn": "물어보기", "strict": "검사한 파일만", "block": "막기", "allow": "묻지 않음"}
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 가리지 않기를 고른 것이다.
 RESULT_NAMES = {"masked": "가림", "kept": "가리지 않음", "blocked": "막음"}

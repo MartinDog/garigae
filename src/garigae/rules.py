@@ -53,6 +53,32 @@ def _valid_account(value: str) -> bool:
     return 10 <= len(d) <= 14 and not re.fullmatch(r"01[016789][0-9]{7,8}", d)
 
 
+_ASCII = re.compile(r"[\x21-\x7e]+")
+_DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+
+
+def _secret_like(value: str) -> bool:
+    """설정이나 코드의 "password=" 뒤에 온 것이 실제 값처럼 보이는지. 코드의 식이나 변수 이름은 뺀다."""
+    if not _ASCII.fullmatch(value) or re.search(r"[()\[\]{}<>]", value) or value[0] in "$%":
+        return False
+    if _DOTTED.fullmatch(value):
+        return False  # os.environ, config.password
+    if value[0] in "/~." or ":/" in value:
+        return False  # 경로와 주소
+    # 글자, 숫자, 기호 가운데 둘 이상이 섞여 있어야 한다. my-app-secret 같은 이름은 글자뿐인 것으로 본다.
+    kinds = sum(1 for kind in (r"[A-Za-z]", r"[0-9]", r"[^A-Za-z0-9_.-]") if re.search(kind, value))
+    return kinds >= 2
+
+
+def _valid_password(value: str) -> bool:
+    # 비밀번호는 숫자만으로 된 것도 흔하다.
+    return _secret_like(value) or bool(re.fullmatch(r"[0-9]{6,}", value))
+
+
+def _valid_api_key(value: str) -> bool:
+    return bool(re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value))
+
+
 # 계좌번호는 앞뒤에 은행 이름이나 "계좌" 같은 말이 있을 때만 찾는다.
 _BANKS = (
     "국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|"
@@ -69,6 +95,8 @@ _NOT_CITY = tuple(word + " " for word in "다시 즉시 혹시 역시 잠시 동
 # 표에서 이름과 주소가 들어 있는 칸의 제목
 _NAME_HEADS = frozenset("이름 성명 성함 고객명 회원명 직원명 사원명 환자명 학생명 담당자 담당자명 대표자 대표자명 예금주 수취인 수령인 신청인 신청자 계약자 작성자 받는분 받는사람 보내는분 보내는사람 고객이름 회원이름 직원이름".split())
 _ADDRESS_HEADS = frozenset("주소 자택주소 집주소 배송지 배송주소 배송지주소 거주지 소재지 사업장주소 회사주소 도로명주소 지번주소 address".split())
+_PASSPORT_HEADS = frozenset("여권번호 여권 passport passportno passportnumber".split())
+_PASSPORT_CELL = re.compile(r"[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4}")
 _NAME_CELL = re.compile(r"[가-힣]{2,5}|[가-힣] [가-힣]{1,3}|[A-Za-z][A-Za-z.'-]*(?: [A-Za-z.'-]+){1,3}")
 
 
@@ -113,7 +141,13 @@ def table_values(text: str) -> Iterator[Tuple[str, int, int]]:
                 a, b = cells[i]
                 value = line[a:b].strip(' "\r')
                 a += line[a:b].find(value)
-                if _NAME_CELL.fullmatch(value) if label == "NAME" else len(value) >= 5 and not value.startswith("<"):
+                if label == "NAME":
+                    fits = _NAME_CELL.fullmatch(value)
+                elif label == "PASSPORT":
+                    fits = _PASSPORT_CELL.fullmatch(value)
+                else:
+                    fits = len(value) >= 5 and not value.startswith("<")
+                if fits:
                     yield label, begin + a, begin + a + len(value)
             continue
         heads = {}
@@ -122,8 +156,9 @@ def table_values(text: str) -> Iterator[Tuple[str, int, int]]:
                 continue
             cells = _cells(line, sign)
             titles = [line[a:b].strip(' "\r').replace(" ", "").lower() for a, b in cells]
-            heads = {i: "NAME" if t in _NAME_HEADS else "ADDRESS" for i, t in enumerate(titles)
-                     if t in _NAME_HEADS or t in _ADDRESS_HEADS}
+            heads = {i: "NAME" if t in _NAME_HEADS else "ADDRESS" if t in _ADDRESS_HEADS else "PASSPORT"
+                     for i, t in enumerate(titles)
+                     if t in _NAME_HEADS or t in _ADDRESS_HEADS or t in _PASSPORT_HEADS}
             if heads:
                 mark, width = sign, len(cells)
                 break
@@ -171,12 +206,50 @@ RULES = [
             re.IGNORECASE,
         ),
     ),
+    # OpenAI·Anthropic(sk-), Google(AIza), Slack(xox), Hugging Face(hf_), Stripe, GitLab
+    Rule(
+        "API_KEY",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}"
+            r"|hf_[A-Za-z0-9]{30,}|[sr]k_live_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])"
+        ),
+        valid=_valid_api_key,
+    ),
+    # HTTP 헤더의 인증 토큰
+    Rule(
+        "API_KEY",
+        re.compile(
+            r"authorization[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(?:bearer|basic|token)[ \t]{1,3}"
+            r"(?P<value>[A-Za-z0-9._~+/=-]{8,512})",
+            re.IGNORECASE,
+        ),
+    ),
     Rule(
         "URL_PASSWORD",
         re.compile(
             r"[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{0,256}:(?P<value>[^\s/]{1,512})@",
             re.IGNORECASE,
         ),
+    ),
+    # DB_PASSWORD=..., "password": "...", 비밀번호: ...
+    Rule(
+        "PASSWORD",
+        re.compile(
+            r"(?:password|passwd|passphrase|pwd|비밀번호|암호)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})[\"']?"
+            r"[ \t]{0,3}[:=][ \t]{0,3}[\"']?(?P<value>[^\s\"',;]{6,128})",
+            re.IGNORECASE,
+        ),
+        valid=_valid_password,
+    ),
+    # API_KEY=..., client_secret: ..., token = ...
+    Rule(
+        "PASSWORD",
+        re.compile(
+            r"(?:secret|token|api[_-]?key|access[_-]?key)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})[\"']?"
+            r"[ \t]{0,3}[:=][ \t]{0,3}[\"']?(?P<value>[^\s\"',;]{8,128})",
+            re.IGNORECASE,
+        ),
+        valid=_secret_like,
     ),
     Rule(
         "EMAIL",
@@ -192,6 +265,16 @@ RULES = [
         re.compile(r"(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])"),
         valid=_valid_rrn,
         key=_digits,
+    ),
+    # 영문 한 글자와 숫자는 상품 번호에도 흔하다. 앞에 "여권"이 있을 때만 찾는다.
+    Rule(
+        "PASSPORT",
+        re.compile(
+            r"(?:여권|passport)(?:[ \t]{0,2}(?:번호|number|no\.?))?[ \t]{0,2}[:：=#-]?[ \t]{0,2}"
+            r"(?P<value>[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})(?![0-9A-Za-z])",
+            re.IGNORECASE,
+        ),
+        key=str.upper,
     ),
     Rule(
         "CARD",
@@ -242,6 +325,20 @@ RULES = [
             r"(?<![0-9A-Za-z-])" + _ACCOUNT_NUMBER + r"(?=[ (]{0,3}(?:" + _BANKS + r"))"
         ),
         valid=_valid_account,
+        key=_digits,
+    ),
+    # 운전면허번호: 지역-연도-일련번호-확인번호
+    Rule(
+        "DRIVER",
+        re.compile(r"(?<![0-9A-Za-z-])(?:1[1-9]|2[0-8])-[0-9]{2}-[0-9]{6}-[0-9]{2}(?![0-9A-Za-z]|-[0-9])"),
+        key=_digits,
+    ),
+    # 하이픈이 없으면 앞에 "면허"가 있을 때만 찾는다.
+    Rule(
+        "DRIVER",
+        re.compile(
+            r"면허[^0-9\n]{0,12}(?P<value>(?:1[1-9]|2[0-8])-?[0-9]{2}-?[0-9]{6}-?[0-9]{2})(?![0-9A-Za-z]|-[0-9])"
+        ),
         key=_digits,
     ),
     Rule(

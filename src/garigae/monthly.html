@@ -23,6 +23,8 @@
     th, td { padding: .55mm 2mm; }
     .sum strong { font-size: 13pt; }
     .sign td { height: 9mm; }
+    /* 종류가 많은 달에는 표의 줄을 좁힌다. */
+    .dense th, .dense td { padding: .2mm 2mm; font-size: 8pt; line-height: 1.3; }
   }
 </style>
 </head>
@@ -145,6 +147,7 @@ function render(data) {
   const last = end < today ? end : today;
   $("files").textContent = ({
     warn: "PDF, 이미지, 구버전 첨부 파일 (엑셀·워드·파워포인트·한글·CSV는 검사하고, 첨부하기 전에 직원에게 확인을 받습니다)",
+    strict: "문서 안에 든 그림 (PDF, 이미지, 구버전 파일처럼 검사하지 못하는 파일은 첨부하지 못하게 막습니다)",
     block: "파일의 내용 (첨부하지 못하게 막습니다)",
   }[data.files] || "첨부 파일과 이미지의 내용");
   if (document.activeElement !== $("company")) $("company").value = data.company;
@@ -165,15 +168,22 @@ function render(data) {
     const list = RESULTS.map((r) => counts[r]);
     return [...list, list.reduce((a, b) => a + b, 0)].map((n) => [fmt(n), "num"]);
   };
-  $("kinds").replaceChildren(...data.categories.map((c) =>
-    row([[NAMES[c.name] || c.name], [ACTIONS[c.action]], ...numbers(c.counts)])));
+  // 찾은 것이 없는 종류는 처리 방법별로 한 줄에 모은다. 한 장에 들어가게 하려는 것이다.
+  const name = (c) => NAMES[c.name] || c.name;
+  const found = data.categories.filter((c) => RESULTS.some((r) => c.counts[r]));
+  const quiet = data.categories.filter((c) => !found.includes(c));
+  $("kinds").closest("table").classList.toggle("dense", found.length > 12);
+  $("kinds").replaceChildren(
+    ...found.map((c) => row([[name(c)], [ACTIONS[c.action]], ...numbers(c.counts)])),
+    ...Object.keys(ACTIONS).filter((action) => quiet.some((c) => c.action === action)).map((action) =>
+      row([[quiet.filter((c) => c.action === action).map(name).join(", "), "small"], [ACTIONS[action]], ...numbers(quiet[0].counts)])));
   $("total").replaceChildren(row([["합계"], [""], ...numbers(data.totals)]));
   $("policy").textContent = "처리 방법은 이 기간의 마지막 날 기준입니다. "
     + (data.words ? `회사가 정한 금칙어는 ${fmt(data.words)}개입니다. ` : "회사가 정한 금칙어는 없습니다. ")
     + (data.policyChanges.length ? "처리 방법이나 금칙어를 바꾼 날: " + data.policyChanges.map((d) => korean(d).slice(6)).join(", ") : "이 기간에 처리 방법을 바꾸지 않았습니다.");
   const f = data.fileCounts;
   $("attached").hidden = !data.files && !f.kept && !f.blocked;
-  $("attached").textContent = `첨부 파일(위의 건수에 넣지 않음): ${data.files ? { warn: "물어보기", block: "막기", allow: "묻지 않음" }[data.files] + ". " : ""}`
+  $("attached").textContent = `첨부 파일(위의 건수에 넣지 않음): ${data.files ? { warn: "물어보기", strict: "검사한 파일만", block: "막기", allow: "묻지 않음" }[data.files] + ". " : ""}`
     + (data.files === "allow" && !f.kept && !f.blocked ? "횟수를 세지 않았습니다." : `첨부 ${fmt(f.kept)}번, 막음 ${fmt(f.blocked)}번.`);
   $("sites").replaceChildren(...(data.sites.length
     ? data.sites.map((s) => row([[s.name || "(알 수 없음)"], [fmt(s.count), "num"]]))

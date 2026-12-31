@@ -17,6 +17,11 @@ const TOKENS = {
   PEM,
   PEM_ESCAPED: PEM.replaceAll("\n", "\\n"),
   PEM_CUT: PEM.slice(0, 40),
+  OPENAI: "sk-" + "proj-" + "a1B2c3D4".repeat(6),
+  ANTHROPIC: "sk-" + "ant-api03-" + "a1B2c3D4".repeat(6),
+  GOOGLE: "AI" + "za" + "SyA1b2C3d" + "4E5f6G7h8".repeat(2) + "I9j0K1l2",
+  SLACK: "xo" + "xb-" + "123456789012-" + "abcdefghijkl",
+  HF: "hf" + "_" + "a1B2c3D4".repeat(4),
 };
 const fill = (text) => text.replace(/\{([A-Z_]+)\}/g, (_, name) => TOKENS[name]);
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "../../tests/cases.json"), "utf8"));
@@ -80,12 +85,16 @@ test("보고용 값은 일부만 보인다", () => {
     GITHUB_TOKEN: TOKENS.GITHUB,
     AWS_KEY: TOKENS.AWS,
     AWS_SECRET: TOKENS.SECRET,
+    API_KEY: TOKENS.OPENAI,
     URL_PASSWORD: "p@ssw0rd",
+    PASSWORD: "hunter2secret",
     EMAIL: "kim@example.com",
     RRN: "900101-1234567",
+    PASSPORT: "M12345678",
     CARD: "4111 1111 1111 1111",
     BRN: "123-45-67891",
     ACCOUNT: "110-123-456789",
+    DRIVER: "11-23-123456-78",
     PHONE: "+82 10-1234-5678",
     NAME: "홍길동",
     ADDRESS: "서울시 강남구 테헤란로 123",
@@ -109,6 +118,9 @@ test("보고용 값은 일부만 보인다", () => {
   assert.strictEqual(hint("ACCOUNT", "110-123-456789"), "****6789");
   assert.strictEqual(hint("WORD", "프로젝트 가온"), "프******");
   assert.strictEqual(hint("AWS_KEY", TOKENS.AWS), "AKIA…EFGH");
+  assert.strictEqual(hint("PASSWORD", "hunter2secret"), "(비밀번호 13자)");
+  assert.strictEqual(hint("PASSPORT", "m12345678"), "M****5678");
+  assert.strictEqual(hint("DRIVER", "11-23-123456-78"), "11-23-******-**");
 });
 
 test("겹치면 엄하게 다루는 종류를 남긴다", () => {

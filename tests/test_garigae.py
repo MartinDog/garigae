@@ -28,6 +28,11 @@ TOKENS = {
     "PEM": PEM,
     "PEM_ESCAPED": PEM.replace("\n", "\\n"),
     "PEM_CUT": PEM[:40],
+    "OPENAI": "sk-" + "proj-" + "a1B2c3D4" * 6,
+    "ANTHROPIC": "sk-" + "ant-api03-" + "a1B2c3D4" * 6,
+    "GOOGLE": "AI" + "za" + "SyA1b2C3d" + "4E5f6G7h8" * 2 + "I9j0K1l2",
+    "SLACK": "xo" + "xb-" + "123456789012-" + "abcdefghijkl",
+    "HF": "hf" + "_" + "a1B2c3D4" * 4,
 }
 AWS = TOKENS["AWS"]
 

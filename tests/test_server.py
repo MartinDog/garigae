@@ -677,10 +677,12 @@ class Policy(Http):
 class Files(Http):
     def test_policy(self):
         self.login()
+        self.assertEqual(self.request("/api/policy", json_body={"files": "strict"})[0], 200)
+        self.assertEqual(self.app.policy["files"], "strict")
         self.assertEqual(self.request("/api/policy", json_body={"files": "block"})[0], 200)
         self.assertEqual(self.app.policy["files"], "block")
         self.assertEqual(json.loads(self.request("/policy/" + self.app.settings["report_key"])[2])["files"], "block")
-        self.assertIn("첨부 파일: 물어보기 → 막기", [row[4] for row in self.store.audit({})])
+        self.assertIn("첨부 파일: 검사한 파일만 → 막기", [row[4] for row in self.store.audit({})])
         month = datetime.now().strftime("%Y-%m")
         self.assertEqual(json.loads(self.request("/api/monthly?month=" + month)[2])["files"], "block")
 

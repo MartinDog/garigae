@@ -50,6 +50,9 @@
     // 글에서 묻지 않고 가리는 종류는 파일에서도 그대로 보낼 수 없다.
     const forced = all.some((f) => actionOf(f) === "mask");
     const unread = checked.filter((c) => !c.content).map((c) => c.file.name);
+    if (unread.length && action() === "strict") {
+      return refuse(files, `회사 정책에 따라 내용을 검사할 수 없는 파일은 첨부할 수 없습니다. (${short(unread)})\n엑셀, 워드, 파워포인트, 한글(hwpx), CSV, 텍스트 파일만 첨부할 수 있습니다.`);
+    }
     const clean = checked.filter((c) => c.content && !c.found.length).map((c) => c.file.name);
     const converted = dirty.some((c) => c.found.length && !c.content.plain);
     const where = (c) => [c.found.length ? summary(c.found) : "", c.named.length ? `파일 이름에 ${summary(c.named)}` : ""]
