@@ -89,6 +89,14 @@ async function open(kind) {
   return { page, state };
 }
 
+// 확장이 띄운 안내. 사이트의 스크립트는 읽을 수 없는 곳에 있어 브라우저의 디버깅 기능으로 읽는다.
+async function toast(page) {
+  const cdp = await context.newCDPSession(page);
+  const { strings } = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] });
+  await cdp.detach();
+  return strings.filter((s) => s.startsWith("garigae:")).join("\n");
+}
+
 // 가리고 이어서 보낼 때까지 기다린다.
 async function afterSend(page, state) {
   await page.waitForFunction(() => window.sent.length, null, { timeout: 4000 });
@@ -125,7 +133,11 @@ const tests = {
     const { page, state } = await open(kind);
     await page.keyboard.type("메일 kim@example.com 확인");
     await page.click("#send");
+    await page.click("#send"); // 급하게 두 번 눌러도 한 번만 보낸다.
     assert.deepStrictEqual(await afterSend(page, state), ["메일 <EMAIL_1> 확인"]);
+    await page.waitForTimeout(600);
+    assert.deepStrictEqual((await state()).sent.filter(Boolean), ["메일 <EMAIL_1> 확인"]);
+    assert.ok((await toast(page)).includes("가려서 보냈습니다"), await toast(page));
   },
 
   async "다른 버튼을 눌러도 가린 뒤에 그 버튼만 누른다"(kind) {
@@ -134,6 +146,9 @@ const tests = {
     await page.click("#other");
     await page.waitForFunction(() => window.otherClicked);
     assert.deepStrictEqual(await state(), { text: "메일 <EMAIL_1> 확인", sent: [] });
+    // 보내기 버튼이 아니면 보냈다거나 다시 보내라고 하지 않는다.
+    const said = await toast(page);
+    assert.ok(said.includes("가렸습니다") && !/보냈|보내/.test(said), said);
   },
 
   async "사이트가 다시 일으킨 전송을 받지 않으면 가린 글을 남긴다"(kind) {
@@ -144,8 +159,89 @@ const tests = {
     await page.keyboard.press("Enter");
     await page.waitForTimeout(500);
     assert.deepStrictEqual(await state(), { text: "메일 <EMAIL_1> 확인", sent: [] });
+    // 입력창이 비워지지 않았으면 보냈다고 하지 않는다.
+    await page.waitForTimeout(1500);
+    const said = await toast(page);
+    assert.ok(said.includes("보내졌는지 확인") && !said.includes("보냈습니다"), said);
     await page.keyboard.press("Enter");
     assert.deepStrictEqual((await state()).sent, ["메일 <EMAIL_1> 확인"]);
+  },
+
+  async "가리는 동안 입력하면 이어서 보내지 않는다"(kind) {
+    const { page, state } = await open(kind);
+    await page.keyboard.type("번호 010-1234-5678");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("x"); // 가리는 중에 누른 키
+    await page.waitForTimeout(700);
+    const s = await state();
+    assert.deepStrictEqual(s.sent, [], "이어서 보내지 않아야 한다");
+    assert.ok(s.text.includes("<PHONE_1>") && !s.text.includes("1234"), s.text);
+    assert.ok((await toast(page)).includes("보내지 않았습니다"), await toast(page));
+    await page.keyboard.press("Enter");
+    const sent = (await state()).sent;
+    assert.ok(sent.length === 1 && sent[0].includes("<PHONE_1>") && !sent[0].includes("1234"), sent.join());
+  },
+
+  async "한글 조합 중의 Enter는 가리지도 보내지도 않는다"(kind) {
+    const { page, state } = await open(kind);
+    // 조합 중의 Enter도 전송으로 받는 사이트(시험용 페이지가 그렇다)에서 가리지 않은 글이 나가면 안 된다.
+    const composingEnter = () => page.evaluate(() => {
+      const el = document.querySelector('textarea, [contenteditable="true"]');
+      el.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Process", code: "Enter", keyCode: 229, which: 229, isComposing: true, bubbles: true, cancelable: true, composed: true,
+      }));
+    });
+    await page.keyboard.type("번호 010-1234-5678");
+    await composingEnter();
+    await page.waitForTimeout(400);
+    assert.deepStrictEqual(await state(), { text: "번호 010-1234-5678", sent: [] });
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual(await afterSend(page, state), ["번호 <PHONE_1>"]);
+  },
+
+  async "가리지 못하면 보내지 않는다"(kind) {
+    if (!["textarea", "plain"].includes(kind)) return; // 바뀐 글을 되돌리는 사이트를 흉내 낼 수 있는 입력창만
+    const { page, state } = await open(kind);
+    await page.keyboard.type("번호 010-1234-5678");
+    await page.evaluate(() => {
+      const el = document.querySelector('textarea, [contenteditable="true"]');
+      const put = (text) => (el.matches("textarea") ? (el.value = text) : (el.textContent = text));
+      el.addEventListener("input", () => put("번호 010-1234-5678"));
+    });
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(900);
+    assert.deepStrictEqual(await state(), { text: "번호 010-1234-5678", sent: [] });
+    assert.ok((await toast(page)).includes("가리지 못했습니다"), await toast(page));
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(900);
+    assert.deepStrictEqual((await state()).sent, [], "다시 눌러도 보내지 않아야 한다");
+  },
+
+  async "정책이 바뀌면 바뀐 정책으로 다시 검사한다"(kind) {
+    await configure({ actions: { EMAIL: "allow" } });
+    const { page, state } = await open(kind);
+    await page.waitForTimeout(200);
+    await page.keyboard.type("메일 kim@example.com");
+    // 물어보기: 가리지 않기를 골라 둔 값도,
+    await configure({ actions: { EMAIL: "warn" } });
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter"); // 가리지 않기
+    await page.waitForTimeout(150);
+    // 막기로 바뀌면 보내지 않고,
+    await configure({ actions: { EMAIL: "block" } });
+    await page.waitForTimeout(200);
+    await page.locator('textarea, [contenteditable="true"]').first().click();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(400);
+    assert.deepStrictEqual(await state(), { text: "메일 kim@example.com", sent: [] });
+    // 가리기로 바뀌면 가려서 보낸다.
+    await configure({ actions: { EMAIL: "mask" } });
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual(await afterSend(page, state), ["메일 <EMAIL_1>"]);
   },
 
   async "여러 줄을 붙여넣으면 가려서 붙여넣는다"(kind) {

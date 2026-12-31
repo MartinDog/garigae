@@ -30,6 +30,7 @@ import zipfile
 from datetime import date, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
@@ -1521,6 +1522,11 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        # 기본 구현은 PC 이름을 DNS에 물어본다. macOS에서는 이 질문이 수십 초 걸리기도 해 서버가 늦게 뜬다.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, app: App, host: Optional[str] = None, port: Optional[int] = None,
                  context: Optional[ssl.SSLContext] = None):

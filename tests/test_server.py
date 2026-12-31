@@ -266,13 +266,15 @@ class Settings(unittest.TestCase):
     def test_command_line_values_win(self):
         with tempfile.TemporaryDirectory() as d:
             store = server.Store(Path(d) / "reports.db")
-            self.addCleanup(store.close)
-            settings = {"report_key": "k", "host": "0.0.0.0", "keep_days": 30}
-            app = server.App(Path(d), dict(settings), store)
-            self.assertEqual((app.host, app.keep_days, store.keep_days), ("0.0.0.0", 30, 30))
-            app = server.App(Path(d), dict(settings), store, host="127.0.0.1", keep_days=7)
-            self.assertEqual((app.host, app.keep_days, store.keep_days), ("127.0.0.1", 7, 7))
-            self.assertTrue(app.report_url.startswith("http://127.0.0.1:8787/report/"))
+            try:
+                settings = {"report_key": "k", "host": "0.0.0.0", "keep_days": 30}
+                app = server.App(Path(d), dict(settings), store)
+                self.assertEqual((app.host, app.keep_days, store.keep_days), ("0.0.0.0", 30, 30))
+                app = server.App(Path(d), dict(settings), store, host="127.0.0.1", keep_days=7)
+                self.assertEqual((app.host, app.keep_days, store.keep_days), ("127.0.0.1", 7, 7))
+                self.assertTrue(app.report_url.startswith("http://127.0.0.1:8787/report/"))
+            finally:
+                store.close()  # 윈도우에서는 열려 있는 파일이 든 폴더를 지울 수 없다.
 
 
 PASSWORD = "correct-horse-9"

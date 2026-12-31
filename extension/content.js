@@ -17,6 +17,9 @@
   let words = [];
   let reporting = false; // 보고 주소가 있는지
   let busy = false; // 가리는 중에는 전송을 막는다.
+  let sending = false; // 우리가 전송을 다시 일으킨 직후. 급하게 또 누른 전송을 막아 두 번 보내지 않게 한다.
+  let edits = 0; // 사람이 입력창을 고친 횟수. 가리는 사이에 바뀌었으면 이어서 보내지 않는다.
+  let composing = false; // 한글처럼 조합해서 입력하는 중인지. 조합 중에는 전송을 다시 일으키지 않는다.
   let ours = false; // 우리가 만든 붙여넣기 이벤트는 다시 검사하지 않는다.
   const approved = new Set(); // 물어봤을 때 "가리지 않기"를 고른 값. 이 탭에서만 기억한다.
 
@@ -173,6 +176,7 @@
   async function maskEditor(el, wants) {
     const done = [];
     let retried = false;
+    let stolen = 0;
     const m = masker();
     reservePage();
     for (let step = 0; step < MAX_STEPS; step += 1) {
@@ -186,6 +190,12 @@
       }
       select(f.start, f.end);
       await tick(); // 편집기가 바뀐 선택 영역을 알아차릴 시간을 준다.
+      if (!focused(el)) {
+        // 그사이에 다른 곳을 눌러 초점이 옮겨 갔다. 이대로 넣으면 엉뚱한 자리에 들어가므로 초점부터 되찾는다.
+        stolen += 1;
+        if (stolen > 5) return null;
+        continue;
+      }
       insert(el, m.nameOf(f));
       await tick(); // 편집기가 화면을 다시 그릴 시간을 준다.
       if (read(el).text === text) {
@@ -272,7 +282,8 @@
     report(done, "masked");
 
     const resolved = done.length && !failed && !blocked.length && !warned.length;
-    if (resend && resolved && (await resend())) verb = "가려서 보냈습니다.";
+    const outcome = resend && resolved ? await resend() : null;
+    if (outcome) verb = OUTCOME[outcome];
     const masked = done.length ? `민감정보 ${done.length}개(${summary(done)})를 ${verb}` : "";
     if (failed) {
       ui.toast(
@@ -291,19 +302,41 @@
     event.stopImmediatePropagation();
   }
 
-  // 멈춘 전송을 가린 뒤에 다시 일으키는 함수를 만든다. 입력창이 비었으면 보낸 것으로 보고 true를 돌려준다.
-  // 이 사이에 화면이 바뀌었거나 가릴 것이 남았으면 보내지 않는다.
+  // 이름표나 글에 보내기라는 말이 있거나 폼의 제출 버튼이면 보내기 버튼으로 본다.
+  const SEND = /send|submit|보내|전송|제출/i;
+  function sends(button) {
+    if (button.type === "submit" && button.form) return true;
+    const text = (button.textContent || "").trim();
+    return [button.getAttribute("aria-label"), button.title, button.getAttribute("data-testid"), button.id, button.value,
+      text.length <= 20 ? text : ""].some((value) => typeof value === "string" && SEND.test(value));
+  }
+
+  // 가린 뒤의 안내. 입력창이 비워진 것만 확인할 수 있으므로, 확인하지 못했으면 보냈다고 말하지 않는다.
+  const OUTCOME = {
+    sent: "가려서 보냈습니다.",
+    unsure: "가렸습니다.\n보내졌는지 확인하고, 보내지지 않았으면 다시 보내세요.",
+    clicked: "가렸습니다.",
+    changed: "가렸습니다.\n가리는 동안 입력이 있어 보내지 않았습니다. 확인한 뒤 다시 보내세요.",
+  };
+
+  // 멈춘 전송을 가린 뒤에 다시 일으키는 함수를 만든다. 그 함수는 OUTCOME의 이름이나, 다시 일으키지 않았으면 null을 돌려준다.
+  // 이 사이에 화면이나 입력이 바뀌었거나 가릴 것이 남았으면 보내지 않는다.
   function resender(event, targets) {
     const origin = event.composedPath()[0];
     const button = origin instanceof Element ? origin.closest(BUTTON) : null;
     const { type, submitter, key, code, keyCode, which, ctrlKey, metaKey, altKey } = event;
     const at = location.href;
+    const edited = edits;
+    // 보내기 버튼이 아닌 버튼은 눌러 주기만 하고, 보냈는지는 말하지 않는다.
+    const sender = type !== "click" || sends(button);
     return async () => {
+      const texts = targets.map((el) => read(el).text);
       busy = true;
       await tick(100); // 사이트가 바뀐 글을 자기 상태에 반영할 시간을 준다.
       busy = false;
-      if (location.href !== at || !(button || origin).isConnected || targets.some((el) => !el.isConnected)) return false;
-      if ([...new Set([...targets, ...editors()])].some((el) => pending(read(el).text).length)) return false;
+      if (location.href !== at || !(button || origin).isConnected || targets.some((el) => !el.isConnected)) return null;
+      if (edits !== edited || composing || targets.some((el, i) => read(el).text !== texts[i])) return "changed";
+      if ([...new Set([...targets, ...editors()])].some((el) => pending(read(el).text).length)) return null;
       if (type === "submit") origin.requestSubmit(submitter);
       else if (button) button.click();
       else {
@@ -311,18 +344,25 @@
           key, code, keyCode, which, ctrlKey, metaKey, altKey, bubbles: true, cancelable: true, composed: true,
         }));
       }
-      for (let i = 0; i < 30; i += 1) {
-        await tick(50);
-        if (targets.every((el) => !el.isConnected || !read(el).text.trim())) return true;
+      if (!sender) return "clicked";
+      sending = true;
+      try {
+        for (let i = 0; i < 30; i += 1) {
+          await tick(50);
+          if (i === 8) sending = false; // 사이트가 전송을 받지 않았을 수 있다. 사람이 다시 누르는 것은 막지 않는다.
+          if (targets.every((el) => !el.isConnected || !read(el).text.trim())) return "sent";
+        }
+      } finally {
+        sending = false;
       }
-      return false;
+      return "unsure";
     };
   }
 
   // 보내려는 순간: 입력창에 민감정보가 남아 있으면 전송을 멈추고 정책대로 처리한다.
   function onSubmit(event) {
     if (ui.owns(event)) return;
-    if (busy) return stop(event);
+    if (busy || sending) return stop(event);
     const all = editors(event);
     const targets = all.filter((el) => pending(read(el).text).length > 0);
     if (!targets.length) {
@@ -337,6 +377,7 @@
   // 물어볼 것은 그대로 두었다가 보낼 때 묻는다.
   function onPaste(event) {
     if (ours) return;
+    if (busy && event.isTrusted) return stop(event); // 가리는 중에는 붙여넣지 않는다.
     const origin = event.composedPath()[0];
     const el = origin instanceof Element ? origin.closest(EDITOR) : null;
     const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
@@ -376,14 +417,30 @@
     tick().then(() => handle([el], done, PASTED));
   }
 
+  window.addEventListener("compositionstart", () => (composing = true), true);
+  window.addEventListener("compositionend", () => (composing = false), true);
+  for (const type of ["paste", "cut", "drop", "compositionstart"]) {
+    window.addEventListener(type, (event) => event.isTrusted && (edits += 1), true);
+  }
   window.addEventListener("paste", onPaste, true);
   window.addEventListener("submit", onSubmit, true);
+  const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
+
   window.addEventListener(
     "keydown",
     (event) => {
-      // 한글 조합 중의 Enter는 전송이 아니다.
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
-        onSubmit(event);
+      const during = event.isComposing || event.keyCode === 229;
+      const enter = (event.key === "Enter" || (during && /Enter$/.test(event.code))) && !event.shiftKey;
+      if (enter && !during) return onSubmit(event);
+      if (event.isTrusted && !enter && !MODIFIERS.includes(event.key)) {
+        edits += 1;
+        // 가리는 중에 누른 키는 입력창에 넣지 않는다. 고치고 있는 자리에 글자가 섞이지 않게 한다.
+        if (busy && !during && !ui.owns(event)) return stop(event);
+      }
+      // 한글 조합 중의 Enter는 글자를 확정할 뿐 전송이 아니다. 대부분의 사이트는 무시하지만, 그대로 보내는 사이트에서
+      // 가리지 않은 글이 나가지 않게 한다. 조합 중에는 입력창을 고칠 수 없으므로 사이트가 이 Enter를 보지 못하게만 한다.
+      if (enter && !ui.owns(event) && (busy || sending || editors(event).some((el) => pending(read(el).text).length))) {
+        stop(event);
       }
     },
     true
