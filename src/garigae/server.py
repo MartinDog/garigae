@@ -478,7 +478,9 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, name: str) -> None:
         nonce = secrets.token_urlsafe(16)
         html = (PAGES / name).read_text("utf-8")
-        html = html.replace("{{theme}}", (PAGES / "theme.css").read_text("utf-8"))
+        for sheet in ("theme", "wizard"):  # 현황판과 로그인은 theme, 마법사는 wizard를 쓴다.
+            if "{{%s}}" % sheet in html:
+                html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
         html = html.replace("{{nonce}}", nonce)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
             "Content-Security-Policy":

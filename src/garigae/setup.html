@@ -5,86 +5,54 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>garigae 설정 마법사</title>
 <style nonce="{{nonce}}">
-{{theme}}
-  body { display: grid; place-items: center; padding: 24px; }
-  .box { width: 100%; max-width: 580px; padding: 28px; }
-  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-  .top .sub { margin-left: auto; }
-
-  .steps { display: flex; gap: 8px; margin: 0 0 24px; padding: 0; list-style: none; }
-  .steps li { flex: 1; display: grid; gap: 8px; color: var(--ink2); font-size: 12px; }
-  .steps li::before { content: ""; height: 4px; border-radius: 2px; background: var(--grid); }
-  .steps li.done::before { background: var(--key); }
-  .steps li.now::before { background: linear-gradient(90deg, var(--accent), var(--key)); box-shadow: 0 0 12px var(--key-soft); }
-  .steps li.now { color: var(--ink); font-weight: 600; }
-
-  section { display: grid; gap: 16px; }
-  section > h2 { font-size: 18px; }
-  section > h2 + p { color: var(--ink2); margin-top: -10px; }
-  label.field { display: grid; gap: 6px; color: var(--ink2); font-size: 12px; }
-  .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); cursor: pointer; }
-  .choice:has(input:checked) { border-color: var(--key); box-shadow: 0 0 0 1px var(--key), 0 0 18px rgba(17, 172, 206, 0.18); }
-  .choice input { grid-row: span 2; margin-top: 4px; accent-color: var(--key); }
-  .choice b { font-weight: 600; }
-  .choice span { color: var(--ink2); font-size: 12px; grid-column: 2; }
-  .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
-  .actions .back { margin-right: auto; }
-
-  .address { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .address code { flex: 1; min-width: 0; padding: 10px 12px; word-break: break-all; }
-  ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
-  .status { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); }
-  .status.ok { border-color: var(--key); }
-  .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--ink2); flex: none; animation: pulse 1.4s ease-in-out infinite; }
-  .status.ok .pulse { background: var(--key); box-shadow: 0 0 12px var(--key); animation: none; }
-  @keyframes pulse { 50% { opacity: 0.25; } }
-  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+{{wizard}}
 </style>
 </head>
 <body>
-<main class="card box">
-  <div class="top">
-    <div class="brand"><span class="mark"></span><h1>garigae 설정 마법사</h1></div>
-    <span class="sub" id="count"></span>
+<main class="wizard">
+  <div class="caption"><h1>garigae 설정 마법사</h1><span id="count"></span></div>
+  <div class="banner">
+    <div><h2 id="title"></h2><p id="sub"></p></div>
+    <span class="logo" aria-hidden="true"></span>
   </div>
-  <ol class="steps" id="steps">
-    <li>비밀번호</li><li>받을 범위</li><li>확장 연결</li>
-  </ol>
 
-  <section id="blocked" hidden>
-    <h2>이 주소로는 설정할 수 없습니다</h2>
-    <p>서버를 실행한 터미널에 나온 <b>설정 마법사</b> 주소를 그대로 열어 주세요. 주소는 서버를 실행할 때마다 바뀌고, 설정을 마치면 더 쓸 수 없습니다.</p>
+  <section id="blocked" hidden data-title="설정할 수 없음" data-sub="이 주소로는 설정 마법사를 열 수 없습니다.">
+    <div class="page">
+      <p>서버를 실행한 터미널에 나온 <b>설정 마법사</b> 주소를 그대로 열어 주세요.</p>
+      <p>주소는 서버를 실행할 때마다 바뀌고, 설정을 마치면 더 쓸 수 없습니다.</p>
+    </div>
+    <div class="buttons"></div>
   </section>
 
-  <form id="step1" hidden>
-    <section>
-      <h2>관리자 비밀번호를 정하세요</h2>
-      <p id="intro">현황판을 볼 때 쓰는 비밀번호입니다.</p>
-      <label class="field">비밀번호 <span id="min"></span>
+  <form id="step1" hidden data-title="관리자 비밀번호" data-sub="현황판에 로그인할 때 쓸 비밀번호를 정합니다.">
+    <div class="page">
+      <p id="intro">현황판은 이 비밀번호를 아는 사람만 볼 수 있습니다. 잊으면 garigae serve --setup으로 다시 정합니다.</p>
+      <label class="field"><span>비밀번호 <span id="min"></span></span>
         <input type="password" id="pw1" autocomplete="new-password" required>
       </label>
-      <label class="field">비밀번호 확인
+      <label class="field"><span>비밀번호 확인</span>
         <input type="password" id="pw2" autocomplete="new-password" required>
       </label>
       <p class="error" id="error1" role="alert"></p>
-      <div class="actions"><button class="primary" type="submit">다음</button></div>
-    </section>
+    </div>
+    <div class="buttons"><button class="primary" type="submit">다음 &gt;</button></div>
   </form>
 
-  <form id="step2" hidden>
-    <section>
-      <h2>어디서 오는 보고를 받을까요?</h2>
-      <p>나중에 garigae serve --setup으로 다시 정할 수 있습니다.</p>
-      <label class="choice"><input type="radio" name="scope" value="lan">
-        <b>사내의 다른 PC에서도 받기</b>
-        <span>직원 PC의 확장이 이 PC로 보고를 보냅니다. 같은 네트워크의 PC가 이 PC의 현황판 주소에 접속할 수 있게 됩니다.</span>
-      </label>
-      <label class="choice"><input type="radio" name="scope" value="local">
-        <b>이 PC에서만 받기</b>
-        <span>혼자 먼저 써 볼 때 고릅니다. 다른 PC는 접속할 수 없습니다.</span>
-      </label>
+  <form id="step2" hidden data-title="받을 범위" data-sub="어느 PC의 보고를 받을지, 내역을 얼마나 보관할지 정합니다.">
+    <div class="page">
+      <fieldset>
+        <legend>보고를 받을 PC</legend>
+        <label class="choice"><input type="radio" name="scope" value="lan">
+          <b>사내의 다른 PC에서도 받기</b>
+          <span>직원 PC의 확장이 이 PC로 보고를 보냅니다. 같은 네트워크의 PC가 이 PC의 현황판 주소에 접속할 수 있게 됩니다.</span>
+        </label>
+        <label class="choice"><input type="radio" name="scope" value="local">
+          <b>이 PC에서만 받기</b>
+          <span>혼자 먼저 써 볼 때 고릅니다. 다른 PC는 접속할 수 없습니다.</span>
+        </label>
+      </fieldset>
       <p class="note" id="scope-fixed" hidden>받을 범위는 서버를 실행한 명령어(--host)에서 정해져 있어 여기서 바꿀 수 없습니다.</p>
-      <label class="field">내역을 보관할 기간
+      <label class="field"><span>내역을 보관할 기간</span>
         <select id="keep">
           <option value="30">30일</option>
           <option value="90">90일</option>
@@ -93,26 +61,32 @@
           <option value="0">지우지 않음</option>
         </select>
       </label>
+      <p class="note">나중에 garigae serve --setup으로 다시 정할 수 있습니다.</p>
       <p class="error" id="error2" role="alert"></p>
-      <div class="actions">
-        <button type="button" class="back" id="back">이전</button>
-        <button class="primary" type="submit" id="save">설정 저장</button>
-      </div>
-    </section>
+    </div>
+    <div class="buttons">
+      <button type="button" id="back">&lt; 이전</button>
+      <button class="primary" type="submit" id="save">다음 &gt;</button>
+    </div>
   </form>
 
-  <section id="step3" hidden>
-    <h2>확장을 연결하세요</h2>
-    <p>설정을 저장했습니다. 이제 <span id="where">각 직원 PC</span>의 크롬에서 아래 주소를 엽니다.</p>
-    <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
-    <ol>
-      <li>주소를 열면 <b>확장 설치 마법사</b>가 나옵니다.</li>
-      <li>이름을 적고 확장을 내려받아 크롬에 넣습니다. 보고 주소는 이미 들어 있습니다.</li>
-      <li>챗봇 입력창에 가짜 전화번호(예: 010-1234-5678)를 입력하고 보내 봅니다.</li>
-    </ol>
-    <div class="status" id="status" role="status"><span class="pulse"></span><span id="status-text">첫 보고를 기다리는 중입니다…</span></div>
-    <p class="note" id="firewall" hidden></p>
-    <div class="actions"><button class="primary" type="button" id="finish">나중에 연결하고 현황판 열기</button></div>
+  <section id="step3" hidden data-title="확장 연결" data-sub="직원 PC에 브라우저 확장을 넣고 보고가 오는지 확인합니다.">
+    <div class="page">
+      <p>설정을 저장했습니다. <span id="where">각 직원 PC</span>의 크롬에서 아래 주소를 엽니다.</p>
+      <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
+      <ol>
+        <li>주소를 열면 <b>확장 설치 마법사</b>가 나옵니다.</li>
+        <li>이름을 적고 확장을 내려받아 크롬에 넣습니다. 보고 주소는 이미 들어 있습니다.</li>
+        <li>챗봇 입력창에 가짜 전화번호(예: 010-1234-5678)를 입력하고 보내 봅니다.</li>
+      </ol>
+      <div class="status" id="status" role="status">
+        <span id="status-text">첫 보고를 기다리는 중입니다…</span>
+        <div class="bar"><span></span></div>
+      </div>
+      <p class="note">기다리지 않고 마쳐도 됩니다. 이 주소는 현황판에도 나옵니다.</p>
+      <p class="note" id="firewall" hidden></p>
+    </div>
+    <div class="buttons"><button class="primary" type="button" id="finish">마침</button></div>
   </section>
 </main>
 
@@ -126,13 +100,11 @@ history.replaceState(null, "", "/setup");
 
 function show(index) {
   PANELS.forEach((id, i) => ($(id).hidden = i !== index));
-  [...$("steps").children].forEach((li, i) => {
-    li.className = i < index ? "done" : i === index ? "now" : "";
-    if (i === index) li.setAttribute("aria-current", "step");
-    else li.removeAttribute("aria-current");
-  });
-  $("count").textContent = `${index + 1} / ${PANELS.length}`;
-  const first = $(PANELS[index]).querySelector("input:not([type=radio]), button.primary");
+  const panel = $(PANELS[index]);
+  $("title").textContent = panel.dataset.title;
+  $("sub").textContent = panel.dataset.sub;
+  $("count").textContent = `${index + 1} / ${PANELS.length} 단계`;
+  const first = panel.querySelector("input:not([type=radio]), button.primary");
   if (first) first.focus();
 }
 
@@ -143,7 +115,8 @@ async function start() {
     res = await fetch("/api/setup?token=" + encodeURIComponent(token), { cache: "no-store" });
   } catch (e) { /* 아래에서 처리 */ }
   if (!res || !res.ok) {
-    $("steps").hidden = true;
+    $("title").textContent = $("blocked").dataset.title;
+    $("sub").textContent = $("blocked").dataset.sub;
     $("blocked").hidden = false;
     return;
   }
@@ -215,7 +188,7 @@ $("step2").addEventListener("submit", async (e) => {
   } catch (err) {
     $("error2").textContent = err.message;
     $("save").disabled = false;
-    $("save").textContent = "설정 저장";
+    $("save").textContent = "다음 >";
   }
 });
 
@@ -230,7 +203,6 @@ async function watch() {
         const last = data.recent[0];
         $("status").classList.add("ok");
         $("status-text").textContent = `보고를 받았습니다. (${last.account || "계정 없음"} · ${last.site || "사이트 없음"})`;
-        $("finish").textContent = "현황판 열기";
         return;
       }
     } catch (err) { /* 다음에 다시 확인한다 */ }

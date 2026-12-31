@@ -5,84 +5,60 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>garigae 확장 설치 마법사</title>
 <style nonce="{{nonce}}">
-{{theme}}
-  body { display: grid; place-items: center; padding: 24px; }
-  .box { width: 100%; max-width: 580px; padding: 28px; }
-  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-  .top .sub { margin-left: auto; }
-
-  .steps { display: flex; gap: 8px; margin: 0 0 24px; padding: 0; list-style: none; }
-  .steps li { flex: 1; display: grid; gap: 8px; color: var(--ink2); font-size: 12px; }
-  .steps li::before { content: ""; height: 4px; border-radius: 2px; background: var(--grid); }
-  .steps li.done::before { background: var(--key); }
-  .steps li.now::before { background: linear-gradient(90deg, var(--accent), var(--key)); box-shadow: 0 0 12px var(--key-soft); }
-  .steps li.now { color: var(--ink); font-weight: 600; }
-
-  section { display: grid; gap: 16px; }
-  section > h2 { font-size: 18px; }
-  section > h2 + p { color: var(--ink2); margin-top: -10px; }
-  label.field { display: grid; gap: 6px; color: var(--ink2); font-size: 12px; }
-  .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
-  .actions .back { margin-right: auto; }
-
-  .address { display: inline-flex; gap: 8px; align-items: center; vertical-align: middle; }
-  .address code { padding: 4px 8px; }
-  .address button { padding: 4px 10px; font-size: 12px; }
-  ol.todo { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; counter-reset: todo; }
-  ol.todo > li { counter-increment: todo; display: grid; grid-template-columns: 26px 1fr; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); }
-  ol.todo > li::before { content: counter(todo); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--wash); color: var(--ink); }
-  ol.todo small { display: block; color: var(--ink2); font-size: 12px; margin-top: 2px; }
-  .status { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); }
-  .status.ok { border-color: var(--key); }
-  .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--ink2); flex: none; animation: pulse 1.4s ease-in-out infinite; }
-  .status.ok .pulse { background: var(--key); box-shadow: 0 0 12px var(--key); animation: none; }
-  @keyframes pulse { 50% { opacity: 0.25; } }
-  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+{{wizard}}
 </style>
 </head>
 <body>
-<main class="card box">
-  <div class="top">
-    <div class="brand"><span class="mark"></span><h1>garigae 확장 설치 마법사</h1></div>
-    <span class="sub" id="count"></span>
+<main class="wizard">
+  <div class="caption"><h1>garigae 확장 설치 마법사</h1><span id="count"></span></div>
+  <div class="banner">
+    <div><h2 id="title"></h2><p id="sub"></p></div>
+    <span class="logo" aria-hidden="true"></span>
   </div>
-  <ol class="steps" id="steps">
-    <li>내려받기</li><li>크롬에 넣기</li><li>확인</li>
-  </ol>
 
-  <form id="step1">
-    <section>
-      <h2>이 PC를 쓰는 사람의 이름을 적으세요</h2>
-      <p>AI 챗봇에 보내는 글에서 키와 개인정보를 가려 주는 확장입니다. 무엇을 가렸는지만 관리자에게 알리고, 입력한 글은 보내지 않습니다.</p>
-      <label class="field">이름 (관리자의 현황판에 이 이름으로 나옵니다)
+  <form id="step1" data-title="이름 입력" data-sub="이 PC를 쓰는 사람의 이름을 적고 확장을 내려받습니다.">
+    <div class="page">
+      <p>AI 챗봇에 보내는 글에서 키와 개인정보를 가려 주는 브라우저 확장을 설치합니다. 무엇을 가렸는지만 관리자에게 알리고, 입력한 글은 보내지 않습니다.</p>
+      <label class="field"><span>이름</span>
         <input type="text" id="account" maxlength="40" autocomplete="name" required>
       </label>
+      <p class="note">관리자의 현황판에 이 이름으로 나옵니다.</p>
       <p class="error" id="error1" role="alert"></p>
-      <div class="actions"><button class="primary" type="submit">확장 내려받기</button></div>
-    </section>
+      <p>'다음'을 누르면 확장(garigae-extension.zip)을 내려받습니다.</p>
+    </div>
+    <div class="buttons"><button class="primary" type="submit">다음 &gt;</button></div>
   </form>
 
-  <section id="step2" hidden>
-    <h2>내려받은 확장을 크롬에 넣으세요</h2>
-    <p><b>garigae-extension.zip</b>을 내려받았습니다. 이름과 보고 주소가 이미 들어 있어서 따로 설정할 것이 없습니다.</p>
-    <ol class="todo">
-      <li><div>압축을 풉니다.<small id="unzip">파일을 마우스 오른쪽 버튼으로 누르고 압축 풀기를 고릅니다.</small><small>풀린 <b>garigae-extension</b> 폴더는 문서 폴더처럼 지우지 않을 곳에 두세요. 폴더를 지우면 확장도 사라집니다.</small></div></li>
-      <li><div>새 탭의 주소창에 <span class="address"><code id="pages">chrome://extensions</code><button type="button" id="copy">복사</button></span> 를 입력해 엽니다.<small>엣지는 edge://extensions 입니다.</small></div></li>
-      <li><div>오른쪽 위의 <b>개발자 모드</b>를 켭니다.</div></li>
-      <li><div><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 풀어 둔 <b>garigae-extension</b> 폴더를 고릅니다.<small>목록에 garigae (가리개)가 나오면 끝입니다.</small></div></li>
-    </ol>
-    <div class="actions">
-      <button type="button" class="back" id="again">다시 내려받기</button>
-      <button class="primary" type="button" id="next">넣었습니다</button>
+  <section id="step2" hidden data-title="크롬에 넣기" data-sub="내려받은 확장을 크롬에 넣습니다.">
+    <div class="page">
+      <p><b>garigae-extension.zip</b>을 내려받았습니다. 이름과 보고 주소가 이미 들어 있어서 따로 설정할 것이 없습니다.</p>
+      <ol>
+        <li>압축을 풉니다. <span id="unzip">파일을 마우스 오른쪽 버튼으로 누르고 압축 풀기를 고릅니다.</span>
+          <small>풀린 garigae-extension 폴더는 문서 폴더처럼 지우지 않을 곳에 두세요. 폴더를 지우면 확장도 사라집니다.</small></li>
+        <li>새 탭의 주소창에 <span class="address inline"><code id="pages">chrome://extensions</code><button type="button" id="copy">복사</button></span> 를 입력해 엽니다.
+          <small>엣지는 edge://extensions 입니다.</small></li>
+        <li>오른쪽 위의 <b>개발자 모드</b>를 켭니다.</li>
+        <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 풀어 둔 garigae-extension 폴더를 고릅니다.
+          <small>목록에 garigae (가리개)가 나오면 끝입니다.</small></li>
+      </ol>
+    </div>
+    <div class="buttons">
+      <button type="button" class="left" id="again">다시 내려받기</button>
+      <button type="button" id="back1">&lt; 이전</button>
+      <button class="primary" type="button" id="next">다음 &gt;</button>
     </div>
   </section>
 
-  <section id="step3" hidden>
-    <h2>잘 들어갔는지 확인합니다</h2>
-    <p>ChatGPT, Claude, Gemini, Copilot 중 하나를 새로 열고, 입력창에 가짜 전화번호 <b>010-1234-5678</b>을 입력해 보내 보세요.</p>
-    <div class="status" id="status" role="status"><span class="pulse"></span><span id="status-text">보고를 기다리는 중입니다…</span></div>
-    <p class="note" id="hint">번호가 &lt;PHONE_1&gt;로 바뀌면 확장이 동작하는 것입니다. 이미 열려 있던 챗봇 탭은 새로 고쳐야 합니다.</p>
-    <div class="actions"><button type="button" class="back" id="back">이전</button></div>
+  <section id="step3" hidden data-title="확인" data-sub="확장이 동작하는지, 보고가 도착하는지 확인합니다.">
+    <div class="page">
+      <p>ChatGPT, Claude, Gemini, Copilot 중 하나를 새로 열고, 입력창에 가짜 전화번호 <b>010-1234-5678</b>을 입력해 보내 보세요.</p>
+      <div class="status" id="status" role="status">
+        <span id="status-text">보고를 기다리는 중입니다…</span>
+        <div class="bar"><span></span></div>
+      </div>
+      <p class="note" id="hint">번호가 &lt;PHONE_1&gt;로 바뀌면 확장이 동작하는 것입니다. 이미 열려 있던 챗봇 탭은 새로 고쳐야 합니다.</p>
+    </div>
+    <div class="buttons"><button type="button" id="back">&lt; 이전</button></div>
   </section>
 </main>
 
@@ -95,18 +71,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function show(index) {
   PANELS.forEach((id, i) => ($(id).hidden = i !== index));
-  [...$("steps").children].forEach((li, i) => {
-    li.className = i < index ? "done" : i === index ? "now" : "";
-    if (i === index) li.setAttribute("aria-current", "step");
-    else li.removeAttribute("aria-current");
-  });
-  $("count").textContent = `${index + 1} / ${PANELS.length}`;
-  const first = $(PANELS[index]).querySelector("input, button.primary");
+  const panel = $(PANELS[index]);
+  $("title").textContent = panel.dataset.title;
+  $("sub").textContent = panel.dataset.sub;
+  $("count").textContent = `${index + 1} / ${PANELS.length} 단계`;
+  const first = panel.querySelector("input, button.primary");
   if (first) first.focus();
 }
 
 if (/Mac/i.test(navigator.userAgent)) {
-  $("unzip").textContent = "내려받은 파일을 두 번 누르면 풀립니다. 사파리로 받았으면 이미 풀려 있습니다.";
+  $("unzip").textContent = "내려받은 파일을 두 번 누르면 풀립니다.";
 }
 if (/Edg\//.test(navigator.userAgent)) $("pages").textContent = "edge://extensions";
 
@@ -156,7 +130,7 @@ async function watch() {
         $("status").classList.add("ok");
         $("status-text").textContent = `연결되었습니다. ${account} 님의 보고를 받았습니다.`;
         $("hint").textContent = "설치가 끝났습니다. 이 창은 닫아도 됩니다.";
-        $("back").hidden = true;
+        $("back").disabled = true;
         return;
       }
     } catch (err) { /* 다음에 다시 확인한다 */ }
@@ -165,6 +139,7 @@ async function watch() {
 }
 $("next").addEventListener("click", () => { show(2); watch(); });
 $("back").addEventListener("click", () => show(1));
+$("back1").addEventListener("click", () => show(0));
 show(0);
 </script>
 </body>
