@@ -159,6 +159,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from . import server  # 훅이 느려지지 않게, 쓸 때만 불러온다.
 
             return server.main(argv[1:])
+        if argv[:1] == ["backup"]:
+            from . import backup
+
+            return backup.main(argv[1:])
         if argv[:1] == ["autostart"]:
             from . import autostart
 

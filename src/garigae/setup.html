@@ -24,9 +24,12 @@
     <div class="buttons"></div>
   </section>
 
-  <form id="step1" hidden data-title="관리자 비밀번호" data-sub="현황판에 로그인할 때 쓸 비밀번호를 정합니다.">
+  <form id="step1" hidden data-title="관리자 계정" data-sub="현황판에 로그인할 때 쓸 아이디와 비밀번호를 정합니다.">
     <div class="page">
-      <p id="intro">현황판은 이 비밀번호를 아는 사람만 볼 수 있습니다. 잊으면 garigae serve --setup으로 다시 정합니다.</p>
+      <p id="intro">현황판은 이 계정으로 로그인한 사람만 볼 수 있습니다. 다른 사람의 계정은 나중에 관리 화면에서 추가합니다. 비밀번호를 잊으면 garigae serve --setup으로 다시 정합니다.</p>
+      <label class="field"><span>아이디</span>
+        <input type="text" id="user" maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
       <label class="field"><span>비밀번호 <span id="min"></span></span>
         <input type="password" id="pw1" autocomplete="new-password" required>
       </label>
@@ -122,7 +125,8 @@ async function start() {
   }
   info = await res.json();
   $("min").textContent = `(${info.minPassword}자 이상)`;
-  if (info.configured) $("intro").textContent = "기존 비밀번호를 새 비밀번호로 바꿉니다. 받아 둔 내역은 그대로 둡니다.";
+  if (info.configured) $("intro").textContent = "이 아이디의 비밀번호를 새로 정합니다. 다른 계정과 받아 둔 내역은 그대로 둡니다.";
+  $("user").value = info.user;
   document.querySelector(`input[name=scope][value=${info.scope}]`).checked = true;
   if (info.scopeFixed) {
     document.querySelectorAll("input[name=scope]").forEach((input) => (input.disabled = true));
@@ -140,7 +144,8 @@ async function start() {
 $("step1").addEventListener("submit", (e) => {
   e.preventDefault();
   const a = $("pw1").value;
-  const error = a.length < info.minPassword ? `비밀번호는 ${info.minPassword}자 이상이어야 합니다.`
+  const error = !/^[0-9A-Za-z가-힣._-]{1,30}$/.test($("user").value) ? "아이디는 한글, 영문, 숫자, . _ - 로 30자까지 쓸 수 있습니다."
+    : a.length < info.minPassword ? `비밀번호는 ${info.minPassword}자 이상이어야 합니다.`
     : a !== $("pw2").value ? "두 비밀번호가 서로 다릅니다." : "";
   $("error1").textContent = error;
   if (!error) show(1);
@@ -162,7 +167,7 @@ $("step2").addEventListener("submit", async (e) => {
     const res = await fetch("/api/setup", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        token, password: $("pw1").value,
+        token, user: $("user").value, password: $("pw1").value,
         scope: document.querySelector("input[name=scope]:checked").value,
         keepDays: Number($("keep").value),
       }),

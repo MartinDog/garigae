@@ -89,10 +89,11 @@ function fail(text) {
 
 function render(data) {
   if (document.activeElement !== $("company")) $("company").value = data.company;
+  $("company").disabled = !data.admin;
   for (const node of document.querySelectorAll("[data-company]")) node.textContent = data.company || "(회사 이름)";
   $("actions").replaceChildren(...Object.entries(ACTIONS).flatMap(([action, text]) => {
     // 금칙어를 정하지 않았으면 종류에서 뺀다.
-    const kinds = data.labels.filter((label) => data.actions[label] === action && (label !== "WORD" || data.words.length));
+    const kinds = data.labels.filter((label) => data.actions[label] === action && (label !== "WORD" || data.wordCount));
     if (!kinds.length) return [];
     const tr = document.createElement("tr");
     for (const value of [text, kinds.map((k) => (k === "WORD" ? "회사가 정한 금칙어" : NAMES[k])).join(", ")]) {
@@ -103,8 +104,8 @@ function render(data) {
     return [tr];
   }));
   const days = data.keepDays.toLocaleString("ko-KR");
-  $("keep").textContent = data.keepDays ? `기록은 ${days}일이 지나면 지웁니다.` : "기록을 지우는 기한을 정하지 않았습니다.";
-  $("period").textContent = data.keepDays ? `수집한 날부터 ${days}일` : "(보관 기간을 정하세요. 지금 서버는 기록을 지우지 않습니다)";
+  $("keep").textContent = data.keepDays ? `기록은 ${days}일이 지나면 지웁니다.${data.backupKeep ? ` 복구에 쓰는 백업본에는 최대 ${data.backupKeep}일 더 남습니다.` : ""}` : "기록을 지우는 기한을 정하지 않았습니다.";
+  $("period").textContent = data.keepDays ? `수집한 날부터 ${days}일${data.keepDays < 31 ? " (서버에 접속한 날짜는 그달 말일까지)" : ""}${data.backupKeep ? `, 백업본은 최대 ${data.backupKeep}일 더 보관` : ""}` : "(보관 기간을 정하세요. 지금 서버는 기록을 지우지 않습니다)";
   $("sheets").hidden = false;
 }
 

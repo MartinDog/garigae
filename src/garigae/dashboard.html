@@ -120,9 +120,10 @@
     <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
     <span class="sub">브라우저 확장이 찾은 민감정보의 내역입니다. 값은 일부만 저장합니다.</span>
     <nav class="right">
-      <a class="button" href="/policy">정책</a>
+      <a class="button" href="/policy" id="to-policy" hidden>정책</a>
       <a class="button" href="/monthly">월간 보고서</a>
       <a class="button" href="/notice">고지·동의서</a>
+      <a class="button" href="/admin" id="to-admin">관리</a>
       <span class="sub" id="updated"></span>
       <button type="button" id="logout">로그아웃</button>
     </nav>
@@ -583,7 +584,10 @@ function render() {
   renderRanked("by-site", "site", data.sites);
   renderRecent();
 
-  $("report").textContent = data.joinUrl;
+  $("to-policy").hidden = !data.admin;
+  $("to-admin").textContent = data.admin ? "관리" : "내 계정";
+  $("report").closest("section, .card").hidden = !data.admin;
+  $("report").textContent = data.joinUrl || "";
   $("report-note").textContent =
     (data.scope === "local" ? "지금은 이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 서버를 garigae serve --setup으로 다시 실행해 범위를 바꾸세요. " : "")
     + (data.keepDays > 0 ? `내역은 ${fmt(data.keepDays)}일 동안 보관한 뒤 지웁니다.` : "내역을 지우지 않고 보관합니다.");

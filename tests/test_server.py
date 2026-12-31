@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from garigae import cli, server  # noqa: E402
+from garigae import backup, cli, server  # noqa: E402
 
 REPORT = {
     "account": "kim",
@@ -291,8 +291,8 @@ class Http(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, e.headers, e.read()
 
-    def login(self, password=PASSWORD):
-        status, headers, _ = self.request("/api/login", json_body={"password": password}, cookie=False)
+    def login(self, password=PASSWORD, user="admin"):
+        status, headers, _ = self.request("/api/login", json_body={"user": user, "password": password}, cookie=False)
         if status == 200:
             self.cookie = headers["Set-Cookie"].split(";")[0]
         return status
@@ -361,7 +361,7 @@ class Login(Http):
         self.assertEqual(self.login("wrong-password"), 401)
         self.assertEqual(self.login(self.app.settings["report_key"]), 401)  # 보고 키로는 볼 수 없다
         self.assertEqual(self.login(), 200)
-        self.assertIn("HttpOnly", self.request("/api/login", json_body={"password": PASSWORD})[1]["Set-Cookie"])
+        self.assertIn("HttpOnly", self.request("/api/login", json_body={"user": "admin", "password": PASSWORD})[1]["Set-Cookie"])
         self.assertIn("garigae 현황판", self.request("/")[2].decode("utf-8"))
         self.assertEqual(self.request("/api/logout", json_body={})[0], 200)
         self.assertEqual(self.request("/api/data")[0], 401)
@@ -410,7 +410,7 @@ class Setup(Http):
     configured = False
 
     def setup(self, **changes):
-        body = {"token": self.app.setup_token, "password": PASSWORD, "scope": "local", "keepDays": 30}
+        body = {"token": self.app.setup_token, "user": "admin", "password": PASSWORD, "scope": "local", "keepDays": 30}
         body.update(changes)
         status, headers, raw = self.request("/api/setup", json_body=body, cookie=False)
         if status == 200:
@@ -437,6 +437,8 @@ class Setup(Http):
     def test_rejects_bad_choices(self):
         self.assertEqual(self.setup(password="short")[0], 400)
         self.assertEqual(self.setup(password=12345678)[0], 400)
+        self.assertEqual(self.setup(user="")[0], 400)
+        self.assertEqual(self.setup(user="a b")[0], 400)
         self.assertEqual(self.setup(scope="internet")[0], 400)
         self.assertEqual(self.setup(keepDays=-1)[0], 400)
         self.assertEqual(self.setup(keepDays="90")[0], 400)
@@ -640,6 +642,253 @@ class Policy(Http):
         self.assertEqual(self.request("/api/company", json_body={"company": 1})[0], 400)
 
 
+class Users(Http):
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def op(self, op, name, **more):
+        return self.request("/api/users", json_body=dict(more, op=op, name=name))[0]
+
+    def log(self):
+        return [(row[1], row[3], row[4]) for row in self.store.audit({})]
+
+    def test_old_password_becomes_admin(self):
+        self.assertEqual(self.app.users["admin"]["role"], "admin")
+        self.assertNotIn("password", self.app.settings)
+
+    def test_viewer_sees_but_cannot_change(self):
+        self.app.set_policy(server.clean_policy({"words": ["가온"]}))
+        self.assertEqual(self.op("add", "김열람", role="viewer", password=PASSWORD), 200)
+        self.report()
+        self.assertEqual(self.login(user="김열람"), 200)
+        d = self.data()
+        self.assertEqual((d["admin"], d["user"], d["joinUrl"], d["reportUrl"]), (False, "김열람", None, None))
+        for path in ("/", "/monthly", "/notice", "/admin"):
+            self.assertEqual(self.request(path)[0], 200)
+        self.assertIn("garigae 현황판", self.request("/policy")[2].decode("utf-8"))
+        about = json.loads(self.request("/api/policy")[2])
+        self.assertEqual((about["words"], about["wordCount"]), ([], 1))
+        for path in ("/api/audit", "/audit.csv"):
+            self.assertEqual(self.request(path)[0], 403)
+        for path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/users"):
+            self.assertEqual(self.request(path, json_body={"op": "add", "name": "x", "role": "admin", "password": PASSWORD})[0], 403, path)
+        self.assertNotIn("users", json.loads(self.request("/api/admin")[2]))
+        self.assertNotIn(self.app.settings["report_key"], json.dumps(d))
+
+    def test_changes_take_effect_at_once(self):
+        self.op("add", "lee", role="admin", password=PASSWORD)
+        admin = self.cookie
+        self.login(user="lee")
+        lee, self.cookie = self.cookie, admin
+        self.assertEqual(self.op("role", "lee", role="viewer"), 200)
+        self.cookie = lee
+        self.assertEqual(self.request("/api/data")[0], 401)  # 다시 로그인해야 한다
+        self.login(user="lee")
+        lee = self.cookie
+        self.assertEqual(self.request("/api/audit")[0], 403)
+        self.cookie = admin
+        self.assertEqual(self.op("delete", "lee"), 200)
+        self.cookie = lee
+        self.assertEqual(self.request("/api/data")[0], 401)
+        self.assertEqual(self.login(user="lee"), 401)
+
+    def test_rejects(self):
+        self.assertEqual(self.op("add", "admin", role="viewer", password=PASSWORD), 400)
+        for name in ("", "a b", "x" * 31, "<b>", None, 1):
+            self.assertEqual(self.op("add", name, role="viewer", password=PASSWORD), 400, name)
+        self.assertEqual(self.op("add", "kim", role="root", password=PASSWORD), 400)
+        self.assertEqual(self.op("add", "kim", role="viewer", password="short"), 400)
+        self.assertEqual(self.op("role", "nobody", role="viewer"), 400)
+        self.assertEqual(self.op("nope", "admin"), 400)
+        # 마지막 관리자가 사라지지 않게, 자기 계정은 바꾸거나 지울 수 없다.
+        self.assertEqual(self.op("delete", "admin"), 400)
+        self.assertEqual(self.op("role", "admin", role="viewer"), 400)
+        self.assertEqual(list(self.app.users), ["admin"])
+
+    def test_change_own_password(self):
+        other = self.cookie
+        self.login()
+        body = {"current": "wrong-password", "password": "new-password-1"}
+        self.assertEqual(self.request("/api/password", json_body=body)[0], 400)
+        status, headers, _ = self.request("/api/password", json_body=dict(body, current=PASSWORD))
+        self.assertEqual(status, 200)
+        self.cookie = other
+        self.assertEqual(self.request("/api/data")[0], 401)
+        self.cookie = headers["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.request("/api/data")[0], 200)
+        self.assertEqual((self.login(), self.login("new-password-1")), (401, 200))
+
+    def test_audit(self):
+        self.login("wrong-password")
+        self.login("비밀번호를-여기에", user="my-secret-password")
+        self.login()
+        self.data()
+        self.data()  # 화면이 스스로 다시 읽는 것은 적지 않는다
+        self.data("?days=7&account=kim&category=PHONE")
+        self.request("/export.csv?days=7")
+        self.request("/api/policy", json_body={"actions": {"PHONE": "block"}, "words": ["프로젝트 가온"]})
+        self.request("/api/company", json_body={"company": "가리개상사"})
+        self.op("add", "lee", role="viewer", password=PASSWORD)
+        self.op("role", "lee", role="admin")
+        self.op("delete", "lee")
+        self.request("/api/logout", json_body={})
+        self.assertEqual(self.log()[::-1], [
+            ("admin", "login", ""), ("admin", "login_fail", ""), ("(없는 아이디)", "login_fail", ""), ("admin", "login", ""),
+            ("admin", "view", "최근 30일"), ("admin", "view", "최근 7일, 계정 kim, 종류 휴대폰 번호"),
+            ("admin", "export", "최근 7일, 0건"),
+            ("admin", "policy", "휴대폰 번호: 가리기 → 막기, 금칙어 0개 → 1개 (추가 1, 삭제 0)"),
+            ("admin", "company", "(없음) → 가리개상사"), ("admin", "user_add", "lee (열람자)"),
+            ("admin", "user_role", "lee: 열람자 → 관리자"), ("admin", "user_delete", "lee"), ("admin", "logout", ""),
+        ])
+        self.login()
+        rows = json.loads(self.request("/api/audit?event=policy")[2])["rows"]
+        self.assertEqual([r["event"] for r in rows], ["policy"])
+        text = self.request("/audit.csv?days=1")[2].decode("utf-8-sig")
+        self.assertEqual(text.splitlines()[0], "시각,아이디,IP,한 일,내용")
+        for secret in ("가온", "my-secret-password", PASSWORD):
+            self.assertNotIn(secret, text)
+
+    def test_audit_shows_tampering(self):
+        for i in range(5):
+            self.store.log("admin", "ip", "view", str(i))
+        self.assertTrue(self.store.audit_ok())
+        self.store.db.execute("DELETE FROM audit WHERE id <= 2")  # 보관 기간이 지나 앞에서부터 지운 것
+        self.assertTrue(self.store.audit_ok())
+        self.store.db.execute("DELETE FROM audit WHERE id = 4")
+        self.assertFalse(self.store.audit_ok())
+
+    def test_audit_shows_edits(self):
+        self.store.log("admin", "ip", "export", "a")
+        self.store.log("admin", "ip", "logout")
+        self.store.db.execute("UPDATE audit SET detail = 'b' WHERE event = 'export'")
+        self.assertFalse(self.store.audit_ok())
+        self.assertFalse(json.loads(self.request("/api/admin")[2])["auditOk"])
+
+    def test_retention(self):
+        body = {"keepDays": 30, "auditDays": 730, "backupKeep": 14}
+        self.assertEqual(self.request("/api/retention", json_body=body)[0], 200)
+        self.assertEqual((self.store.keep_days, self.store.audit_days, self.app.backup_keep), (30, 730, 14))
+        self.assertIn(("admin", "settings", "내역: 90일 → 30일, 접속 기록과 집계: 1095일 → 730일, 백업: 7개 → 14개"), self.log())
+        for bad in ({"auditDays": 364}, {"auditDays": "730"}, {"keepDays": -1}, {"backupKeep": 91}, {"keepDays": True}):
+            self.assertEqual(self.request("/api/retention", json_body=dict(body, **bad))[0], 400, bad)
+
+
+class Keeping(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name)
+
+    def open(self, **settings):
+        store = server.Store(self.path / "reports.db")
+        self.addCleanup(store.close)
+        return store, server.App(self.path, dict({"report_key": "k", "password": server.hash_password(PASSWORD)}, **settings), store)
+
+    def test_opening_respects_the_chosen_period(self):
+        now = time.time()
+        store, _ = self.open(keep_days=0)
+        store.add("kim", "chatgpt.com", "ip", [("EMAIL", "a", "masked")], now=now - 200 * 86400)
+        store.close()
+        store, _ = self.open(keep_days=365)
+        self.assertEqual(len(store.rows(0, {})), 1)
+        store.close()
+        store, _ = self.open()
+        self.assertEqual(len(store.rows(0, {})), 0)
+
+    def test_totals_outlive_the_details(self):
+        store, app = self.open(keep_days=30)
+        now = datetime(2026, 12, 20, 12).timestamp()
+        october = datetime(2026, 10, 5, 12).timestamp()
+        for account in ("kim", "lee", "kim"):
+            store.add(account, "chatgpt.com", "ip", [("PHONE", "a", "kept")], now=october)
+        store.purge(now)
+        self.assertEqual((store.rows(0, {}), store._query("SELECT * FROM active", [])), ([], []))
+        m = store.monthly("2026-10")
+        self.assertEqual((m["accounts"], m["totals"]["kept"], m["oldest"]), (2, 3, "2026-10-05"))
+        self.assertNotIn("kim", str(store._query("SELECT * FROM stat", []) + store._query("SELECT * FROM month_account", [])))
+        store.purge(now + 1200 * 86400)
+        self.assertEqual(store.monthly("2026-10")["totals"]["kept"], 0)
+
+    def test_account_is_counted_once_a_month(self):
+        store, app = self.open(keep_days=7)
+        for day in (1, 2, 20, 31):
+            now = datetime(2026, 12, day, 12).timestamp()
+            store.purge(now)
+            store.touch("kim", now)
+        self.assertEqual(store.monthly("2026-12")["accounts"], 1)
+
+    def test_old_records_fill_the_totals(self):
+        store, _ = self.open(keep_days=0)
+        store.add("kim", "chatgpt.com", "ip", [("PHONE", "a", "masked")], now=datetime(2026, 11, 3).timestamp())
+        for table in ("stat", "month_account", "active"):
+            store.db.execute("DROP TABLE " + table)
+        store.db.commit()
+        store.close()
+        store, _ = self.open(keep_days=0)
+        m = store.monthly("2026-11")
+        self.assertEqual((m["accounts"], m["totals"]["masked"]), (1, 1))
+
+    def test_backup_and_restore(self):
+        store, app = self.open()
+        server.save_settings(self.path, app.settings)
+        store.add("kim", "chatgpt.com", "ip", [("PHONE", "a", "masked")])
+        result = app.backup("admin")
+        file = Path(result["file"])
+        self.assertEqual(file.parent, self.path / "backups")
+        if os.name == "posix":
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        store.add("kim", "chatgpt.com", "ip", [("PHONE", "b", "masked")])
+        store.close()
+        with mock.patch("builtins.print"):
+            self.assertEqual(backup.main(["--data", str(self.path), "--restore", str(file)]), 0)
+        store, _ = self.open()
+        self.assertEqual([r[4] for r in store.rows(0, {})], ["a"])
+        self.assertEqual(store.audit({})[0][3], "restore")
+        self.assertTrue(store.audit_ok())
+        aside = next(self.path.glob("before-restore-*"))  # 되돌리기 전의 것도 남아 있다
+        self.assertTrue((aside / "reports.db").exists())
+
+    def test_restore_checks_first(self):
+        store, app = self.open()
+        server.save_settings(self.path, app.settings)
+        good = Path(app.backup("admin")["file"])
+        store.close()
+        bad = self.path / "bad.zip"
+        for names in ({"reports.db": b"x"}, {"reports.db": b"broken" * 500, "server.json": b"{}"},
+                      {"reports.db": b"", "server.json": b"[]"}, {"reports.db": b"", "server.json": b"{}", "../evil": b""}):
+            with zipfile.ZipFile(bad, "w") as z:
+                for name, data in names.items():
+                    z.writestr(name, data)
+            self.assertRaises(ValueError, backup.restore, self.path, bad)
+        bad.write_bytes(good.read_bytes()[:100])
+        self.assertRaises(ValueError, backup.restore, self.path, bad)
+        self.assertEqual(list(self.path.glob("before-restore-*")), [])
+
+    def test_daily_backup(self):
+        store, app = self.open(backup_keep=2)
+        now = time.time()
+        for hours in (0, 1, 23, 25, 50, 75):
+            app.housekeep(now + hours * 3600)
+            if hours in (0, 25, 50, 75):  # 파일 이름의 시각은 실제 시각이므로 맞춰 준다
+                newest = backup.files(app.backup_folder)[-1]
+                stamp = datetime.fromtimestamp(now + hours * 3600).strftime("%Y%m%d-%H%M%S")
+                newest.rename(newest.with_name(f"garigae-backup-{stamp}.zip"))
+        self.assertEqual(sum(row[3] == "backup" for row in store.audit({})), 4)
+        app.settings["backup_keep"] = 0
+        app.housekeep(now + 200 * 3600)
+        self.assertEqual(sum(row[3] == "backup" for row in store.audit({})), 4)
+
+    def test_backup_failure_is_reported(self):
+        store, app = self.open(backup_folder=str(self.path / "file" / "x"))
+        (self.path / "file").write_text("폴더가 아니다")
+        app.housekeep()
+        self.assertIn("백업하지 못했습니다", app.backup_error)
+        self.assertEqual(store.audit({})[0][3], "backup_fail")
+        app.housekeep()  # 한 시간 안에는 다시 하지 않는다
+        self.assertEqual(len(store.audit({})), 1)
+
+
 class Control(Http):
     """같은 PC의 garigae 명령이 실행 중인 서버에 묻거나 시키는 길."""
 
@@ -664,6 +913,13 @@ class Control(Http):
         self.assertIsNone(self.app.setup_token)
         status = server.control(self.directory, "setup")
         self.assertEqual(status["setupUrl"], self.base + "/setup?token=" + self.app.setup_token)
+
+    def test_backup(self):
+        folder = self.directory / "다른 디스크"
+        result = server.control(self.directory, "backup", folder=str(folder))
+        self.assertEqual(Path(result["file"]).parent, folder)
+        self.assertEqual(self.app.backup_folder, folder)
+        self.assertIn("error", server.control(self.directory, "backup", folder="relative") or {"error": 1})
 
     def test_stop(self):
         self.assertIsNotNone(server.control(self.directory, "stop"))

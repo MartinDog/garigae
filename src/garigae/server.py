@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
-from . import config
+from . import __version__, backup, config
 from .rules import LABELS, clean_words
 
 MAX_BODY = 64 * 1024
@@ -51,8 +51,23 @@ NAMES = {
 }
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
+ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
 RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
+# 관리 화면에 로그인하는 사람의 역할. viewer는 현황과 보고서만 본다.
+ROLES = {"admin": "관리자", "viewer": "열람자"}
+USER_NAME = re.compile(r"[0-9A-Za-z가-힣._-]{1,30}\Z")
+# 관리 화면의 접속 기록에 남기는 일
+EVENTS = {
+    "login": "로그인", "login_fail": "로그인 실패", "login_lock": "로그인 잠금", "logout": "로그아웃",
+    "view": "내역 조회", "export": "내역 내려받기", "policy": "정책 변경", "company": "회사 이름 변경",
+    "user_add": "사용자 추가", "user_role": "권한 변경", "user_password": "비밀번호 변경",
+    "user_delete": "사용자 삭제", "setup": "설정 마법사", "audit_export": "접속 기록 내려받기",
+    "settings": "보관 설정 변경", "backup": "백업", "backup_fail": "백업 실패", "restore": "백업으로 되돌림",
+    "start": "서버 시작", "stop": "서버 종료",
+}
+# 접속 기록은 1년 이상, 권한을 바꾼 기록은 3년 이상 남겨야 한다. (개인정보의 안전성 확보조치 기준 제5조, 제8조)
+AUDIT_DAYS = 1095
 # 하루에 기억할 계정 수. 보고 주소를 아는 사람이 저장소를 채우지 못하게 한다.
 MAX_ACCOUNTS = 2000
 # 로그인에 10번 실패한 주소는 5분 동안 받지 않는다.
@@ -64,6 +79,9 @@ MIN_PASSWORD = 8
 PBKDF2_ROUNDS = 200_000
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 ANY_HOSTS = ("0.0.0.0", "::")
+
+LOCKED = "여러 번 실패했습니다. 5분 뒤에 다시 시도하세요."
+NOT_ADMIN = "관리자만 할 수 있습니다."
 
 PAGES = Path(__file__).parent
 # 직원 PC에 내려 줄 확장의 파일. 시험 코드와 문서는 넣지 않는다.
@@ -141,8 +159,9 @@ def extension_zip(report_url: str, account: str) -> bytes:
 
 
 class Store:
-    def __init__(self, path: Path, keep_days: int = 90):
+    def __init__(self, path: Path, keep_days: int = 90, audit_days: int = AUDIT_DAYS):
         self.keep_days = keep_days
+        self.audit_days = audit_days
         self.lock = threading.Lock()
         self.purged = 0.0
         self.db = sqlite3.connect(str(path), check_same_thread=False)
@@ -167,22 +186,67 @@ class Store:
                 "CREATE TABLE IF NOT EXISTS policy_log ("
                 "ts INTEGER NOT NULL, actions TEXT NOT NULL, words INTEGER NOT NULL)"
             )
-        self.purge()
+            # 날짜별 건수와 달마다 확장을 쓴 계정의 수. 누구의 것인지는 남기지 않으므로,
+            # 내역을 지운 뒤에도 지난 달의 보고서를 낼 수 있다.
+            fresh = not self.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'stat'").fetchone()
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS stat ("
+                "day TEXT NOT NULL, category TEXT NOT NULL, site TEXT NOT NULL, result TEXT NOT NULL, "
+                "n INTEGER NOT NULL, PRIMARY KEY (day, category, site, result))"
+            )
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS month_account ("
+                "month TEXT PRIMARY KEY, n INTEGER NOT NULL, first TEXT NOT NULL)"
+            )
+            if fresh:  # 예전 버전에서 받아 둔 내역으로 채운다.
+                self.db.execute(
+                    "INSERT OR IGNORE INTO active SELECT DISTINCT date(ts, 'unixepoch', 'localtime'), account "
+                    "FROM finding WHERE account != ''")
+                self.db.execute(
+                    "INSERT INTO stat SELECT date(ts, 'unixepoch', 'localtime'), category, site, result, COUNT(*) "
+                    "FROM finding GROUP BY 1, 2, 3, 4")
+                self.db.execute(
+                    "INSERT INTO month_account SELECT substr(day, 1, 7), COUNT(DISTINCT account), MIN(day) "
+                    "FROM active GROUP BY 1")
+            # 관리 화면의 접속 기록. 줄마다 앞 줄의 해시를 이어, 중간을 고치거나 지우면 드러나게 한다.
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS audit ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, user TEXT NOT NULL, "
+                "ip TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, "
+                "prev TEXT NOT NULL, hash TEXT NOT NULL)"
+            )
 
     def close(self) -> None:
         self.db.close()
+
+    def copy_to(self, path: Path) -> None:
+        """쓰는 중에도 온전한 사본을 만든다."""
+        with self.lock:
+            copy = sqlite3.connect(str(path))
+            try:
+                self.db.backup(copy)
+            finally:
+                copy.close()
 
     def purge(self, now: Optional[float] = None) -> None:
         """보관 기간이 지난 내역을 지운다."""
         now = time.time() if now is None else now
         self.purged = now
+        if self.audit_days > 0:
+            with self.lock, self.db:
+                limit = now - self.audit_days * 86400
+                self.db.execute("DELETE FROM audit WHERE ts < ?", (int(limit),))
+                self.db.execute("DELETE FROM stat WHERE day < ?", (self._day(limit),))
+                self.db.execute("DELETE FROM month_account WHERE month < ?", (self._day(limit)[:7],))
         if self.keep_days > 0:
             with self.lock, self.db:
                 self.db.execute(
                     "DELETE FROM finding WHERE ts < ?", (int(now) - self.keep_days * 86400,)
                 )
+                # 달마다 한 번만 세려면 이번 달에 접속한 계정은 말일까지 알아야 한다.
                 self.db.execute(
-                    "DELETE FROM active WHERE day < ?", (self._day(now - self.keep_days * 86400),)
+                    "DELETE FROM active WHERE day < ?",
+                    (min(self._day(now - self.keep_days * 86400), self._day(now)[:7]),)
                 )
 
     @staticmethod
@@ -194,12 +258,21 @@ class Store:
         if not account:
             return
         day = self._day(time.time() if now is None else now)
+        month = day[:7]
         with self.lock, self.db:
-            self.db.execute(
+            known = self.db.execute(
+                "SELECT 1 FROM active WHERE day >= ? AND day < ? AND account = ? LIMIT 1",
+                (month, month + "~", account)).fetchone()
+            added = self.db.execute(
                 "INSERT OR IGNORE INTO active SELECT ?, ? "
                 "WHERE (SELECT COUNT(*) FROM active WHERE day = ?) < ?",
                 (day, account, day, MAX_ACCOUNTS),
-            )
+            ).rowcount
+            if added > 0 and not known:
+                self.db.execute(
+                    "INSERT INTO month_account VALUES (?, 1, ?) "
+                    "ON CONFLICT (month) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first)",
+                    (month, day))
 
     def log_policy(self, policy: dict, now: Optional[float] = None) -> None:
         with self.lock, self.db:
@@ -221,6 +294,11 @@ class Store:
                 "INSERT INTO finding (ts, event, account, site, ip, category, value, result) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [(int(now), event, account, site, ip, *finding) for finding in findings],
+            )
+            self.db.executemany(
+                "INSERT INTO stat VALUES (?, ?, ?, ?, 1) "
+                "ON CONFLICT (day, category, site, result) DO UPDATE SET n = n + 1",
+                [(self._day(now), category, site, result) for category, _, result in findings],
             )
 
     def seen(self, account: str, since: int) -> bool:
@@ -309,18 +387,53 @@ class Store:
         }
 
 
+    @staticmethod
+    def _seal(prev: str, row: tuple) -> str:
+        return hashlib.sha256(json.dumps([prev, *row], ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    def log(self, user: str, ip: str, event: str, detail: str = "", now: Optional[float] = None) -> None:
+        """관리 화면에서 한 일을 적는다."""
+        row = (int(time.time() if now is None else now), user, ip, event, detail[:500])
+        with self.lock, self.db:
+            last = self.db.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+            prev = last[0] if last else ""
+            self.db.execute(
+                "INSERT INTO audit (ts, user, ip, event, detail, prev, hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (*row, prev, self._seal(prev, row)),
+            )
+
+    def audit(self, filters: Dict[str, str], since: int = 0, limit: int = -1) -> List[tuple]:
+        """접속 기록을 최근 것부터 돌려준다. (시각, 사용자, IP, 한 일, 내용)"""
+        where, args = " WHERE ts >= ?", [since]
+        for key in ("user", "event"):
+            if key in filters:
+                where += f" AND {key} = ?"
+                args.append(filters[key])
+        return self._query(
+            "SELECT strftime('%Y-%m-%d %H:%M:%S', ts, 'unixepoch', 'localtime'), user, ip, event, detail "
+            "FROM audit" + where + " ORDER BY id DESC LIMIT ?", args + [limit])
+
+    def audit_ok(self) -> bool:
+        """중간이 고쳐지거나 빠진 줄이 없는지 본다. 보관 기간이 지나 앞에서부터 지운 것은 괜찮다."""
+        before = None
+        for *row, prev, seal in self._query(
+                "SELECT ts, user, ip, event, detail, prev, hash FROM audit ORDER BY id", []):
+            if (before is not None and prev != before) or seal != self._seal(prev, tuple(row)):
+                return False
+            before = seal
+        return True
+
     def monthly(self, month: str) -> dict:
         """한 달의 집계. 거래처에 낼 수 있게 계정 이름과 값은 넣지 않는다."""
         first, last = month_range(month)
         span = [int(first.timestamp()), int(last.timestamp())]
-        where = " FROM finding WHERE ts >= ? AND ts < ?"
+        days = [first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")]
+        where = " FROM stat WHERE day >= ? AND day < ?"
         counts = {
             (category, result): count for category, result, count in self._query(
-                "SELECT category, result, COUNT(*)" + where + " GROUP BY 1, 2", span)
+                "SELECT category, result, SUM(n)" + where + " GROUP BY 1, 2", days)
         }
-        days = [first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")]
-        accounts = self._query(
-            "SELECT COUNT(DISTINCT account) FROM active WHERE day >= ? AND day < ?", days)[0][0]
+        accounts = self._query("SELECT n FROM month_account WHERE month = ?", [month])
         before = self._query(
             "SELECT ts, actions, words FROM policy_log WHERE ts < ? ORDER BY ts DESC, rowid DESC LIMIT 1",
             [span[1]])
@@ -328,14 +441,14 @@ class Store:
             "SELECT DISTINCT date(ts, 'unixepoch', 'localtime') FROM policy_log "
             "WHERE ts >= ? AND ts < ? ORDER BY 1", span)
         oldest = self._query(
-            "SELECT MIN(d) FROM (SELECT MIN(day) AS d FROM active "
-            "UNION ALL SELECT date(MIN(ts), 'unixepoch', 'localtime') FROM finding)", [])[0][0]
+            "SELECT MIN(d) FROM (SELECT MIN(first) AS d FROM month_account "
+            "UNION ALL SELECT MIN(day) FROM stat)", [])[0][0]
         # 기록하기 전에는 모두 가렸다.
         actions = json.loads(before[0][1]) if before else {}
         extra = sorted({category for category, _ in counts} - set(LABELS))
         return {
             "month": month,
-            "accounts": accounts,
+            "accounts": accounts[0][0] if accounts else 0,
             "totals": {r: sum(n for (_, b), n in counts.items() if r == b) for r in RESULT_NAMES},
             "categories": [
                 {"name": label, "action": actions.get(label, "mask"),
@@ -343,7 +456,7 @@ class Store:
                 for label in LABELS + extra
             ],
             "sites": [{"name": name, "count": count} for name, count in self._query(
-                "SELECT site, COUNT(*)" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", span)],
+                "SELECT site, SUM(n)" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", days)],
             "words": before[0][2] if before else 0,
             "policyChanges": [row[0] for row in changes],
             # 이 날보다 앞의 기록은 없다. 서버를 늦게 설치했거나 보관 기간이 지나 지워졌다.
@@ -355,6 +468,25 @@ def hash_password(password: str, salt: Optional[str] = None) -> dict:
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), PBKDF2_ROUNDS)
     return {"salt": salt, "hash": digest.hex(), "rounds": PBKDF2_ROUNDS}
+
+
+def clean_password(password: object) -> str:
+    if not isinstance(password, str) or not MIN_PASSWORD <= len(password) <= 200:
+        raise ValueError(f"비밀번호는 {MIN_PASSWORD}자 이상이어야 합니다.")
+    return password
+
+
+def policy_changes(before: dict, after: dict) -> str:
+    """정책에서 바뀐 것을 한 줄로 적는다. 금칙어는 그 자체가 비밀일 수 있어 개수만 적는다."""
+    names = dict(ACTION_NAMES)
+    parts = [
+        f"{NAMES[label]}: {names[before['actions'][label]]} → {names[after['actions'][label]]}"
+        for label in LABELS if before["actions"][label] != after["actions"][label]
+    ]
+    old, new = set(before["words"]), set(after["words"])
+    if old != new:
+        parts.append(f"금칙어 {len(old)}개 → {len(new)}개 (추가 {len(new - old)}, 삭제 {len(old - new)})")
+    return ", ".join(parts) or "바뀐 것 없음"
 
 
 def check_password(password: str, saved: object) -> bool:
@@ -399,15 +531,15 @@ def _lock_path(directory: Path) -> Path:
     return directory / "server.lock"
 
 
-def control(directory: Path, action: str = "status", timeout: float = 2.0) -> Optional[dict]:
+def control(directory: Path, action: str = "status", timeout: float = 2.0, **extra) -> Optional[dict]:
     """같은 PC에서 실행 중인 서버에 묻거나 시킨다. 실행 중이 아니면 None.
 
-    action: status(상태), setup(설정 마법사를 다시 엶), stop(끔).
+    action: status(상태), setup(설정 마법사를 다시 엶), backup(지금 백업), stop(끔).
     """
     try:
         lock = json.loads(_lock_path(directory).read_text("utf-8"))
         url = "%s://127.0.0.1:%d/api/control" % (lock["scheme"], lock["port"])
-        body = json.dumps({"token": lock["control"], "action": action}).encode("utf-8")
+        body = json.dumps({"token": lock["control"], "action": action, **extra}).encode("utf-8")
     except (OSError, ValueError, KeyError, TypeError):
         return None
     handlers: list = [urllib.request.ProxyHandler({})]  # 이 PC 안의 요청은 프록시를 거치지 않는다.
@@ -452,15 +584,66 @@ class App:
         self.setup_token = secrets.token_urlsafe(18) if setup or not self.configured else None
         # 같은 PC의 garigae 명령만 아는 값. server.lock에 적어 둔다.
         self.control = secrets.token_urlsafe(18)
-        self.sessions: Dict[str, float] = {}
+        self.sessions: Dict[str, dict] = {}
         self.failures: Dict[str, Tuple[int, float]] = {}
         self.lock = threading.Lock()
         self.restart = False
+        self.backup_error = ""
+        self.backup_tried = 0.0
         store.keep_days = self.keep_days
+        store.audit_days = self.audit_days
+        store.purge()  # 정한 보관 기간을 넣은 뒤에 지워야 한다.
+        # 없는 아이디로 로그인해도 같은 시간이 걸리게 할 때 쓴다.
+        self.nobody = {"salt": secrets.token_hex(16), "hash": "", "rounds": PBKDF2_ROUNDS}
+
+    @property
+    def users(self) -> Dict[str, dict]:
+        users = self.settings.get("users")
+        if not isinstance(users, dict):
+            # 예전 버전은 비밀번호 하나만 있었다. admin이라는 관리자로 본다.
+            old = self.settings.pop("password", None)
+            users = self.settings["users"] = {"admin": dict(old, role="admin")} if isinstance(old, dict) else {}
+        return users
 
     @property
     def configured(self) -> bool:
-        return isinstance(self.settings.get("password"), dict)
+        return any(user.get("role") == "admin" for user in self.users.values())
+
+    def change_user(self, op: str, name: object, me: str, role: object = None, password: object = None) -> str:
+        """사용자를 추가하거나 고친다. 접속 기록에 적을 내용을 돌려준다."""
+        if not isinstance(name, str) or not USER_NAME.match(name):
+            raise ValueError("아이디는 한글, 영문, 숫자, . _ - 로 30자까지 쓸 수 있습니다.")
+        with self.lock:
+            users = self.users
+            if op != "add" and name not in users:
+                raise ValueError("없는 아이디입니다.")
+            if op in ("add", "role") and role not in ROLES:
+                raise ValueError("권한이 올바르지 않습니다.")
+            if op in ("add", "password"):
+                saved = hash_password(clean_password(password))
+            if op in ("role", "delete") and name == me:
+                raise ValueError("자기 계정의 권한은 바꾸거나 지울 수 없습니다. 다른 관리자에게 부탁하세요.")
+            detail = name
+            if op == "add":
+                if name in users:
+                    raise ValueError("이미 있는 아이디입니다.")
+                users[name] = dict(saved, role=role)
+                detail = f"{name} ({ROLES[role]})"
+            elif op == "role":
+                detail = f"{name}: {ROLES.get(users[name].get('role'), '없음')} → {ROLES[role]}"
+                users[name]["role"] = role
+            elif op == "password":
+                users[name].update(saved)
+            elif op == "delete":
+                del users[name]
+            else:
+                raise ValueError("모르는 요청입니다.")
+            save_settings(self.directory, self.settings)
+            # 바뀐 사람은 다시 로그인하게 한다. 자기 비밀번호를 바꾼 사람은 부른 쪽에서 새로 로그인시킨다.
+            if op != "add":
+                for token in [t for t, s in self.sessions.items() if s["user"] == name]:
+                    del self.sessions[token]
+        return detail
 
     @property
     def host(self) -> str:
@@ -472,6 +655,51 @@ class App:
             return self.fixed_keep_days
         value = self.settings.get("keep_days", 90)
         return value if isinstance(value, int) and value >= 0 else 90
+
+    @property
+    def audit_days(self) -> int:
+        value = self.settings.get("audit_days", AUDIT_DAYS)
+        return value if isinstance(value, int) and (value == 0 or value >= 365) else AUDIT_DAYS
+
+    @property
+    def backup_folder(self) -> Path:
+        value = self.settings.get("backup_folder")
+        return Path(value) if isinstance(value, str) and value else self.directory / "backups"
+
+    @property
+    def backup_keep(self) -> int:
+        """남겨 둘 백업의 수. 0이면 스스로 백업하지 않는다."""
+        value = self.settings.get("backup_keep", backup.KEEP)
+        return value if isinstance(value, int) and 0 <= value <= 90 else backup.KEEP
+
+    def backup(self, user: str, folder: Optional[str] = None, ip: str = "") -> dict:
+        """지금 백업한다. folder를 주면 앞으로도 그 폴더에 백업한다."""
+        try:
+            if folder and Path(folder) != self.backup_folder:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                self.settings["backup_folder"] = folder
+                save_settings(self.directory, self.settings)
+                self.store.log(user, ip, "settings", f"백업 폴더: {folder}")
+            file = backup.create(self.directory, self.store, self.backup_folder, self.backup_keep or backup.KEEP)
+        except (OSError, sqlite3.Error) as e:
+            self.backup_error = f"백업하지 못했습니다. ({e})"
+            self.store.log(user, ip, "backup_fail", str(e))
+            return {"error": self.backup_error}
+        self.backup_error = ""
+        self.store.log(user, ip, "backup", file.name)
+        return {"file": str(file)}
+
+    def housekeep(self, now: Optional[float] = None) -> None:
+        """가끔 불러 보관 기간이 지난 것을 지우고, 하루가 지났으면 백업한다."""
+        now = time.time() if now is None else now
+        self.store.purge(now)
+        if not self.backup_keep or not self.configured:
+            return
+        made = [backup.made_at(f) for f in backup.files(self.backup_folder)]
+        # 실패했으면 한 시간 뒤에 다시 해 본다.
+        if (not made or now - made[-1] >= backup.EVERY) and now - self.backup_tried >= 3600:
+            self.backup_tried = now
+            self.backup("(서버)")
 
     def url(self, path: str = "/", external: bool = False) -> str:
         """external이면 다른 PC가 쓸 주소, 아니면 이 PC에서 열 주소."""
@@ -548,27 +776,31 @@ class App:
             count, since = self.failures.get(ip, (0, time.time()))
             self.failures[ip] = (count + 1, since)
 
-    def login(self) -> str:
+    def login(self, user: str) -> str:
         token = secrets.token_urlsafe(24)
         now = time.time()
         with self.lock:
-            for old in [t for t, until in self.sessions.items() if until < now]:
+            for old in [t for t, s in self.sessions.items() if s["until"] < now]:
                 del self.sessions[old]
-            self.sessions[token] = now + SESSION_SECONDS
+            self.sessions[token] = {"user": user, "until": now + SESSION_SECONDS, "view": None}
         return token
 
     def logout(self, token: str) -> None:
         with self.lock:
             self.sessions.pop(token, None)
 
-    def session(self, token: str) -> bool:
+    def session(self, token: str) -> Optional[dict]:
+        """로그인한 세션. 그 사이에 지워진 사용자의 세션은 쓸 수 없다."""
         with self.lock:
-            return self.sessions.get(token, 0) > time.time()
+            session = self.sessions.get(token)
+            if not session or session["until"] <= time.time() or session["user"] not in self.users:
+                return None
+            return session
 
-    def apply_setup(self, password: str, scope: str, keep_days: int) -> bool:
+    def apply_setup(self, user: str, password: str, scope: str, keep_days: int) -> bool:
         """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True."""
         before = self.host
-        self.settings["password"] = hash_password(password)
+        self.users[user] = dict(hash_password(password), role="admin")
         self.settings["host"] = "0.0.0.0" if scope == "lan" else "127.0.0.1"
         self.settings["keep_days"] = keep_days
         save_settings(self.directory, self.settings)
@@ -636,8 +868,21 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         return cookie[COOKIE].value if COOKIE in cookie else ""
 
-    def _signed_in(self) -> bool:
+    def _session(self) -> Optional[dict]:
         return self.app.session(self._token())
+
+    def _signed_in(self) -> bool:
+        return self._session() is not None
+
+    def _is_admin(self) -> bool:
+        session = self._session()
+        return session is not None and self.app.users.get(session["user"], {}).get("role") == "admin"
+
+    def _log(self, event: str, detail: str = "", user: Optional[str] = None) -> None:
+        if user is None:
+            session = self._session()
+            user = session["user"] if session else ""
+        self.app.store.log(user, self.client_address[0], event, detail)
 
     def _cookie(self, token: str, age: int) -> Dict[str, str]:
         secure = "; Secure" if self.app.scheme == "https" else ""
@@ -712,6 +957,7 @@ class Handler(BaseHTTPRequestHandler):
                 "keepDays": app.keep_days,
                 "keepDaysFixed": app.fixed_keep_days is not None,
                 "minPassword": MIN_PASSWORD,
+                "user": next((n for n, u in app.users.items() if u.get("role") == "admin"), "admin"),
             })
         if url.path.startswith("/policy/"):
             if not self._key_ok(url.path[len("/policy/"):]):
@@ -732,39 +978,139 @@ class Handler(BaseHTTPRequestHandler):
             if not app.configured:
                 return self._redirect("/setup")
             return self._page("dashboard.html") if self._signed_in() else self._redirect("/login")
-        if url.path in ("/policy", "/monthly", "/notice"):
-            return self._page(url.path[1:] + ".html") if self._signed_in() else self._redirect("/login")
-        if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv"):
+        if url.path in ("/policy", "/monthly", "/notice", "/admin"):
+            if not self._signed_in():
+                return self._redirect("/login")
+            if url.path == "/policy" and not self._is_admin():
+                return self._redirect("/")
+            return self._page(url.path[1:] + ".html")
+        if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv",
+                            "/api/admin", "/api/audit", "/audit.csv"):
             return self._send(404, b"not found")
-        if not self._signed_in():
+        session = self._session()
+        if not session:
             return self._json(401, {"error": "로그인이 필요합니다."})
+        if url.path in ("/api/audit", "/audit.csv") and not self._is_admin():
+            return self._json(403, {"error": NOT_ADMIN})
 
         if url.path == "/api/policy":
             return self._json(200, self._about())
+        if url.path == "/api/admin":
+            return self._json(200, self._admin())
+        if url.path in ("/api/audit", "/audit.csv"):
+            return self._audit(url.path, query)
         if url.path == "/api/monthly":
             try:
                 data = app.store.monthly(query.get("month", [""])[0])
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
-            return self._json(200, dict(data, keepDays=app.keep_days, company=app.company))
+            return self._json(200, dict(data, keepDays=app.keep_days, company=app.company, admin=self._is_admin()))
         days, filters = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters)
             data["reportUrl"] = app.report_url
             data["joinUrl"] = app.join_url
             data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"
+            data["user"] = session["user"]
+            data["admin"] = self._is_admin()
+            if not data["admin"]:
+                # 보고 주소를 알면 금칙어 목록까지 볼 수 있다.
+                data["reportUrl"] = data["joinUrl"] = None
+            # 화면은 스스로 다시 읽는다. 보는 범위를 바꿨을 때만 적는다.
+            if session["view"] != (days, filters):
+                session["view"] = (days, filters)
+                self._log("view", self._range(days, filters))
             return self._json(200, data)
         since = int((datetime.now() - timedelta(days=days - 1))
                     .replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        rows = app.store.rows(since, filters)
+        self._log("export", f"{self._range(days, filters)}, {len(rows)}건")
+        return self._csv("garigae.csv", ["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리 결과"],
+                         [row[:-1] + (RESULT_NAMES.get(row[-1], row[-1]),) for row in rows])
+
+    def _csv(self, name: str, head: List[str], rows: List[tuple]) -> None:
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리 결과"])
-        for row in app.store.rows(since, filters):
-            row = row[:-1] + (RESULT_NAMES.get(row[-1], row[-1]),)
+        writer.writerow(head)
+        for row in rows:
             # 엑셀이 값을 수식으로 실행하지 않게 한다.
             writer.writerow(["'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in row])
-        return self._send(200, out.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
-                          {"Content-Disposition": 'attachment; filename="garigae.csv"'})
+        self._send(200, out.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @staticmethod
+    def _range(days: int, filters: Dict[str, str]) -> str:
+        names = {"account": "계정", "category": "종류", "site": "사이트"}
+        return ", ".join([f"최근 {days}일"] + [
+            f"{names[k]} {NAMES.get(v, v) if k == 'category' else v}" for k, v in filters.items()])
+
+    def _admin(self) -> dict:
+        """관리 화면. 열람자에게는 자기 계정만 보여 준다."""
+        app = self.app
+        me = self._session()["user"]
+        data = {"user": me, "admin": self._is_admin(), "minPassword": MIN_PASSWORD}
+        if data["admin"]:
+            data.update(
+                users=[{"name": name, "role": user.get("role")} for name, user in sorted(app.users.items())],
+                roles=ROLES, events=EVENTS, auditDays=app.audit_days, auditOk=app.store.audit_ok(),
+                keepDays=app.keep_days, keepDaysFixed=app.fixed_keep_days is not None,
+                backup=self._backups(),
+            )
+        return data
+
+    def _backups(self) -> dict:
+        app = self.app
+        made = backup.files(app.backup_folder)
+        return {
+            "folder": str(app.backup_folder), "keep": app.backup_keep, "count": len(made), "error": app.backup_error,
+            "last": datetime.fromtimestamp(backup.made_at(made[-1])).strftime("%Y-%m-%d %H:%M") if made else None,
+        }
+
+    def _retention(self, data: dict) -> None:
+        """보관 기간과 백업 수를 바꾼다."""
+        app = self.app
+        limits = {"keepDays": (0, 0, 3650), "auditDays": (0, 365, 3650), "backupKeep": (0, 1, 90)}
+        values = {}
+        for name, (off, low, high) in limits.items():
+            value = data.get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or not (value == off or low <= value <= high):
+                raise ValueError("보관 기간이 올바르지 않습니다.")
+            values[name] = value
+        if app.fixed_keep_days is not None:
+            values["keepDays"] = app.keep_days
+        days = lambda n: f"{n}일" if n else "지우지 않음"  # noqa: E731
+        parts = [
+            f"{title}: {show(old)} → {show(new)}" for title, show, old, new in (
+                ("내역", days, app.keep_days, values["keepDays"]),
+                ("접속 기록과 집계", days, app.audit_days, values["auditDays"]),
+                ("백업", lambda n: f"{n}개" if n else "안 함", app.backup_keep, values["backupKeep"]),
+            ) if old != new
+        ]
+        if app.fixed_keep_days is None:
+            app.settings["keep_days"] = values["keepDays"]
+        app.settings["audit_days"] = values["auditDays"]
+        app.settings["backup_keep"] = values["backupKeep"]
+        save_settings(app.directory, app.settings)
+        app.store.keep_days, app.store.audit_days = app.keep_days, app.audit_days
+        if parts:
+            self._log("settings", ", ".join(parts))
+        app.store.purge()
+
+    def _audit(self, path: str, query: Dict[str, List[str]]) -> None:
+        store = self.app.store
+        filters = {k: query[k][0] for k in ("user", "event") if query.get(k, [""])[0]}
+        try:
+            days = min(max(int(query.get("days", ["30"])[0]), 1), 3660)
+        except ValueError:
+            days = 30
+        since = int(time.time()) - days * 86400
+        if path == "/audit.csv":
+            rows = store.audit(filters, since)
+            self._log("audit_export", f"최근 {days}일, {len(rows)}건")
+            return self._csv("garigae-audit.csv", ["시각", "아이디", "IP", "한 일", "내용"],
+                             [(t, user, ip, EVENTS.get(event, event), detail) for t, user, ip, event, detail in rows])
+        return self._json(200, {"rows": [
+            dict(zip(("time", "user", "ip", "event", "detail"), row)) for row in store.audit(filters, since, 300)]})
 
     do_HEAD = do_GET  # noqa: N815
 
@@ -803,14 +1149,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/login":
             return self._login()
         if path == "/api/logout":
+            if self._signed_in():
+                self._log("logout")
             app.logout(self._token())
             return self._json(200, {}, self._cookie("", 0))
         if path == "/api/setup":
             return self._setup()
         if path == "/api/control":
             return self._control()
-        if path in ("/api/policy", "/api/company"):
+        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup"):
             return self._save(path)
+        if path in ("/api/users", "/api/password"):
+            return self._users(path)
 
         prefix, _, key = path.rpartition("/")
         if prefix != "/report" or not self._key_ok(key):
@@ -827,7 +1177,46 @@ class Handler(BaseHTTPRequestHandler):
 
     def _about(self) -> dict:
         app = self.app
-        return dict(app.policy, labels=LABELS, company=app.company, keepDays=app.keep_days)
+        policy = app.policy
+        about = dict(policy, labels=LABELS, company=app.company, keepDays=app.keep_days,
+                     wordCount=len(policy["words"]), admin=self._is_admin(), backupKeep=app.backup_keep)
+        if not about["admin"]:
+            about["words"] = []  # 금칙어는 그 자체가 비밀일 수 있다.
+        return about
+
+    def _users(self, path: str) -> None:
+        """사용자를 관리하거나 자기 비밀번호를 바꾼다."""
+        app = self.app
+        data = self._form()
+        if data is None:
+            return None
+        session = self._session()
+        if not session:
+            return self._json(401, {"error": "로그인이 필요합니다."})
+        me = session["user"]
+        headers = None
+        try:
+            if path == "/api/password":
+                if app.locked(self.client_address[0]):
+                    return self._json(429, {"error": LOCKED})
+                current = data.get("current")
+                if not isinstance(current, str) or not check_password(current, app.users[me]):
+                    app.fail(self.client_address[0])
+                    return self._json(400, {"error": "지금 비밀번호가 맞지 않습니다."})
+                op, name = "password", me
+            else:
+                if not self._is_admin():
+                    return self._json(403, {"error": NOT_ADMIN})
+                op, name = data.get("op"), data.get("name")
+                if not isinstance(op, str) or "user_" + op not in EVENTS:
+                    raise ValueError("모르는 요청입니다.")
+            detail = app.change_user(op, name, me, data.get("role"), data.get("password"))
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        self._log("user_" + op, detail, user=me)
+        if name == me:
+            headers = self._cookie(app.login(me), SESSION_SECONDS)
+        return self._json(200, {}, headers)
 
     def _save(self, path: str) -> None:
         """로그인한 관리자가 정책이나 회사 이름을 바꾼다."""
@@ -837,12 +1226,25 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if not self._signed_in():
             return self._json(401, {"error": "로그인이 필요합니다."})
+        if not self._is_admin():
+            return self._json(403, {"error": NOT_ADMIN})
         try:
             if path == "/api/policy":
+                before = app.policy
                 app.set_policy(clean_policy(data))
+                self._log("policy", policy_changes(before, app.policy))
+            elif path == "/api/retention":
+                self._retention(data)
+                return self._json(200, self._admin())
+            elif path == "/api/backup":
+                result = app.backup(self._session()["user"], ip=self.client_address[0])
+                return self._json(500 if "error" in result else 200, dict(result, backup=self._backups()))
             else:
+                before = app.company
                 app.settings["company"] = _clean(data.get("company"), 100)
                 save_settings(app.directory, app.settings)
+                if app.company != before:
+                    self._log("company", f"{before or '(없음)'} → {app.company or '(없음)'}")
         except ValueError as e:
             return self._json(400, {"error": str(e)})
         return self._json(200, self._about())
@@ -851,15 +1253,23 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         ip = self.client_address[0]
         if app.locked(ip):
-            return self._json(429, {"error": "로그인에 여러 번 실패했습니다. 5분 뒤에 다시 시도하세요."})
+            return self._json(429, {"error": LOCKED})
         data = self._form()
         if data is None:
             return None
-        password = data.get("password")
-        if not isinstance(password, str) or not check_password(password, app.settings.get("password")):
+        name, password = data.get("user"), data.get("password")
+        name = name if isinstance(name, str) else ""
+        saved = app.users.get(name)
+        if not isinstance(password, str) or not check_password(password, saved or app.nobody):
+            # 아이디 칸에 비밀번호를 잘못 넣기도 한다. 없는 아이디는 적힌 글을 남기지 않는다.
+            self._log("login_fail", user=name if saved else "(없는 아이디)")
             app.fail(ip)
-            return self._json(401, {"error": "비밀번호가 맞지 않습니다."})
-        return self._json(200, {}, self._cookie(app.login(), SESSION_SECONDS))
+            if app.locked(ip):
+                self._log("login_lock", f"{MAX_FAILURES}번 실패해 {LOCK_SECONDS // 60}분 동안 막음", user="")
+            return self._json(401, {"error": "아이디나 비밀번호가 맞지 않습니다."})
+        token = app.login(name)
+        self._log("login", user=name)
+        return self._json(200, {}, self._cookie(token, SESSION_SECONDS))
 
     def _control(self) -> None:
         """같은 PC의 garigae 명령이 보내는 요청. server.lock의 값을 알아야 한다."""
@@ -877,6 +1287,11 @@ class Handler(BaseHTTPRequestHandler):
         action = data.get("action")
         if action == "setup":
             app.setup_token = secrets.token_urlsafe(18)
+        if action == "backup":
+            folder = data.get("folder")
+            if folder is not None and not (isinstance(folder, str) and Path(folder).is_absolute()):
+                return self._json(400, {"error": "백업 폴더가 올바르지 않습니다."})
+            return self._json(200, app.backup("(명령)", folder))
         self._json(200, app.status())
         if action == "stop":
             app.restart = False
@@ -895,17 +1310,24 @@ class Handler(BaseHTTPRequestHandler):
         if app.fixed_host is None:
             scope = data.get("scope")
         keep_days = app.keep_days if app.fixed_keep_days is not None else data.get("keepDays")
-        if not isinstance(password, str) or not MIN_PASSWORD <= len(password) <= 200:
-            return self._json(400, {"error": f"비밀번호는 {MIN_PASSWORD}자 이상이어야 합니다."})
+        user = data.get("user")
+        if not isinstance(user, str) or not USER_NAME.match(user):
+            return self._json(400, {"error": "아이디는 한글, 영문, 숫자, . _ - 로 30자까지 쓸 수 있습니다."})
+        try:
+            clean_password(password)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
         if scope not in ("local", "lan"):
             return self._json(400, {"error": "받을 범위가 올바르지 않습니다."})
         if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 0 <= keep_days <= 3650:
             return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
 
-        restart = app.apply_setup(password, scope, keep_days)
+        restart = app.apply_setup(user, password, scope, keep_days)
+        self._log("setup", f"관리자 {user}, " + ("사내의 다른 PC에서도 받기" if scope == "lan" else "이 PC에서만 받기")
+                  + ", " + (f"내역 {app.keep_days}일 보관" if app.keep_days else "내역을 지우지 않음"), user=user)
         self._json(200, {"reportUrl": app.report_url, "joinUrl": app.join_url, "scope": scope,
                          "restart": restart},
-                   self._cookie(app.login(), SESSION_SECONDS))
+                   self._cookie(app.login(user), SESSION_SECONDS))
         print("\n설정을 마쳤습니다.", flush=True)
         if restart:
             app.restart = True
@@ -1011,6 +1433,7 @@ def main(argv: List[str]) -> int:
         raise
     save_settings(directory, settings)  # 보고 키를 남긴다.
     app.write_lock()
+    store.log("(서버)", "", "start", f"garigae {__version__}")
 
     try:
         # 로그아웃하거나 운영체제가 끝내라고 할 때도 Ctrl+C처럼 정리하고 끝낸다.
@@ -1023,6 +1446,16 @@ def main(argv: List[str]) -> int:
         url = app.setup_url
         threading.Thread(target=lambda: webbrowser.open(url), daemon=True).start()
 
+    done = threading.Event()
+
+    def housekeep() -> None:
+        while not done.wait(60):
+            try:
+                app.housekeep()
+            except (OSError, sqlite3.Error):
+                pass  # 다음에 다시 한다.
+
+    threading.Thread(target=housekeep, daemon=True).start()
     try:
         while True:
             try:
@@ -1038,7 +1471,9 @@ def main(argv: List[str]) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        done.set()
         app.remove_lock()
+        store.log("(서버)", "", "stop")
         store.close()
     return 0
 

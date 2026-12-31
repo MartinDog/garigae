@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 관리</title>
+<style nonce="{{nonce}}">
+{{theme}}
+  body { padding: 24px 20px 48px; }
+  .wrap { max-width: 1000px; margin: 0 auto; display: grid; gap: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  header .button { margin-left: auto; }
+  .note { margin: 4px 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; }
+  th { color: var(--ink2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  #audit td:not(:last-child) { white-space: nowrap; }
+  #audit td:last-child { overflow-wrap: anywhere; }
+  .scroll { overflow: auto; max-height: 460px; }
+  .line { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin: 12px 0 0; }
+  .line label { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); }
+  .line input { width: 190px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .result { min-height: 1.5em; margin: 8px 0 0; }
+  .result.error { margin: 8px 0 0; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main class="wrap" id="main" hidden>
+  <header>
+    <div class="brand"><span class="mark"></span><h1 id="heading">관리</h1></div>
+    <span class="sub" id="who"></span>
+    <a class="button" href="/">현황판</a>
+  </header>
+
+  <section class="card" data-admin>
+    <h2>사용자</h2>
+    <p class="note">관리자는 모든 것을 할 수 있습니다. 열람자는 현황판, 월간 보고서, 고지·동의서만 봅니다. 한 계정을 여럿이 함께 쓰지 마세요. 누가 했는지 알 수 없게 됩니다.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>아이디</th><th>권한</th><th></th></tr></thead>
+      <tbody id="users"></tbody>
+    </table></div>
+    <form class="line" id="add">
+      <label>새 아이디 <input type="text" id="add-name" maxlength="30" autocomplete="off" required></label>
+      <label>비밀번호 <input type="password" id="add-password" autocomplete="new-password" required></label>
+      <label>권한 <select id="add-role"><option value="viewer">열람자</option><option value="admin">관리자</option></select></label>
+      <button type="submit">추가</button>
+    </form>
+    <form class="line" id="reset" hidden>
+      <label><span id="reset-title"></span> <input type="password" id="reset-password" autocomplete="new-password" required></label>
+      <button type="submit">바꾸기</button>
+      <button type="button" id="reset-cancel">취소</button>
+    </form>
+    <p class="result" id="users-result" role="status"></p>
+  </section>
+
+  <section class="card">
+    <h2>내 비밀번호 바꾸기</h2>
+    <form class="line" id="mine">
+      <label>지금 비밀번호 <input type="password" id="mine-current" autocomplete="current-password" required></label>
+      <label>새 비밀번호 <input type="password" id="mine-new" autocomplete="new-password" required></label>
+      <label>새 비밀번호 확인 <input type="password" id="mine-again" autocomplete="new-password" required></label>
+      <button type="submit">바꾸기</button>
+    </form>
+    <p class="result" id="mine-result" role="status"></p>
+  </section>
+
+  <section class="card" data-admin>
+    <h2>보관과 백업</h2>
+    <p class="note">내역에는 직원 이름이 들어 있으니 필요한 만큼만 보관하세요. 월간 보고서에 쓰는 날짜별 건수에는 이름이 없어, 내역을 지운 뒤에도 접속 기록과 같은 기간 동안 남깁니다. 접속 기록은 1년 이상, 권한을 바꾼 기록은 3년 이상 보관해야 하므로 3년을 권합니다.</p>
+    <form class="line" id="retention">
+      <label>내역 <select id="keep">
+        <option value="30">30일</option><option value="90">90일</option><option value="180">180일</option>
+        <option value="365">1년</option><option value="0">지우지 않음</option></select></label>
+      <label>접속 기록과 집계 <select id="audit-days">
+        <option value="365">1년</option><option value="730">2년</option><option value="1095">3년</option>
+        <option value="1825">5년</option><option value="0">지우지 않음</option></select></label>
+      <label>매일 백업 <select id="backup-keep">
+        <option value="7">최근 7개 남김</option><option value="14">최근 14개 남김</option>
+        <option value="30">최근 30개 남김</option><option value="0">하지 않음</option></select></label>
+      <button type="submit">저장</button>
+      <button type="button" id="backup">지금 백업</button>
+    </form>
+    <p class="note" id="backup-note"></p>
+    <p class="result" id="retention-result" role="status"></p>
+  </section>
+
+  <section class="card" data-admin>
+    <h2>접속 기록</h2>
+    <p class="note" id="audit-note"></p>
+    <div class="line">
+      <label>기간 <select id="days"><option value="7">최근 7일</option><option value="30" selected>최근 30일</option>
+        <option value="365">최근 1년</option><option value="3660">전체</option></select></label>
+      <label>아이디 <select id="by-user"><option value="">전체</option></select></label>
+      <label>한 일 <select id="by-event"><option value="">전체</option></select></label>
+      <a class="button" id="audit-csv">CSV 내려받기</a>
+    </div>
+    <div class="scroll"><table id="audit">
+      <thead><tr><th>시각</th><th>아이디</th><th>IP</th><th>한 일</th><th>내용</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+let info = null;
+
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+function say(id, text, error) {
+  $(id).textContent = text;
+  $(id).className = "result " + (error ? "error" : "sub");
+}
+async function call(path, body) {
+  const res = await fetch(path, body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { cache: "no-store" });
+  if (res.status === 401) {
+    location.assign("/login");
+    return new Promise(() => {});
+  }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "서버 응답 " + res.status);
+  return data;
+}
+// 하고 나서 결과를 알리고 화면을 다시 그린다.
+async function run(result, work, done) {
+  try {
+    await work();
+    await load();
+    say(result, done);
+  } catch (e) {
+    say(result, e.message, true);
+  }
+}
+function choose(select, value, label) {
+  if (![...select.options].some((o) => o.value === String(value))) select.append(new Option(label, value));
+  select.value = String(value);
+}
+
+function render() {
+  $("heading").textContent = info.admin ? "관리" : "내 계정";
+  $("who").textContent = info.user + " 님으로 로그인했습니다.";
+  for (const node of document.querySelectorAll("[data-admin]")) node.hidden = !info.admin;
+  $("main").hidden = false;
+  if (!info.admin) return;
+
+  $("users").replaceChildren(...info.users.map((user) => {
+    const me = user.name === info.user;
+    const role = el("select", { disabled: me, ariaLabel: `${user.name}의 권한` },
+      ...Object.entries(info.roles).map(([value, label]) => new Option(label, value)));
+    role.value = user.role;
+    role.addEventListener("change", () => run("users-result",
+      () => call("/api/users", { op: "role", name: user.name, role: role.value }), `${user.name}의 권한을 바꿨습니다.`));
+    const acts = el("div", { className: "acts" });
+    if (!me) {
+      const reset = el("button", { type: "button" }, "비밀번호 바꾸기");
+      reset.addEventListener("click", () => {
+        $("reset").hidden = false;
+        $("reset").dataset.name = user.name;
+        $("reset-title").textContent = `${user.name}의 새 비밀번호`;
+        $("reset-password").value = "";
+        $("reset-password").focus();
+      });
+      const remove = el("button", { type: "button" }, "삭제");
+      remove.addEventListener("click", () => {
+        if (confirm(`${user.name} 계정을 삭제할까요? 접속 기록은 남습니다.`)) {
+          run("users-result", () => call("/api/users", { op: "delete", name: user.name }), `${user.name} 계정을 삭제했습니다.`);
+        }
+      });
+      acts.append(reset, remove);
+    }
+    return el("tr", {}, el("td", {}, user.name + (me ? " (나)" : "")), el("td", {}, role), el("td", {}, acts));
+  }));
+
+  choose($("keep"), info.keepDays, info.keepDays + "일");
+  $("keep").disabled = info.keepDaysFixed;
+  choose($("audit-days"), info.auditDays, info.auditDays + "일");
+  choose($("backup-keep"), info.backup.keep, `최근 ${info.backup.keep}개 남김`);
+  const b = info.backup;
+  $("backup-note").replaceChildren(
+    b.last ? `마지막 백업: ${b.last} (${b.count}개 보관 중). ` : "아직 백업하지 않았습니다. ",
+    "폴더: ", el("code", {}, b.folder),
+    ". 같은 디스크에만 두면 디스크가 고장 났을 때 함께 사라집니다. 서버 PC에서 garigae backup --to 폴더 로 다른 디스크를 정하세요.");
+  if (b.error) say("retention-result", b.error, true);
+
+  $("audit-note").textContent = "로그인, 내역 조회와 내려받기, 정책과 권한 변경을 남깁니다. "
+    + (info.auditOk ? "기록 검사: 이상 없음." : "기록 검사: 중간에 고쳐지거나 지워진 기록이 있습니다. 백업과 비교해 보세요.");
+  $("audit-note").classList.toggle("error", !info.auditOk);
+  const user = $("by-user").value;
+  $("by-user").replaceChildren(new Option("전체", ""), ...info.users.map((u) => new Option(u.name, u.name)));
+  $("by-user").value = user;
+  if ($("by-event").options.length === 1) {
+    $("by-event").append(...Object.entries(info.events).map(([value, label]) => new Option(label, value)));
+  }
+}
+
+const query = () => new URLSearchParams({ days: $("days").value, user: $("by-user").value, event: $("by-event").value });
+async function loadAudit() {
+  $("audit-csv").href = "/audit.csv?" + query();
+  const { rows } = await call("/api/audit?" + query());
+  $("audit").tBodies[0].replaceChildren(...(rows.length
+    ? rows.map((r) => el("tr", {}, ...[r.time, r.user, r.ip, info.events[r.event] || r.event, r.detail].map((t) => el("td", {}, t))))
+    : [el("tr", {}, el("td", { colSpan: 5 }, "기록이 없습니다."))]));
+}
+async function load() {
+  info = await call("/api/admin");
+  render();
+  if (info.admin) await loadAudit();
+}
+
+$("add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("add-name").value.trim();
+  run("users-result", async () => {
+    await call("/api/users", { op: "add", name, password: $("add-password").value, role: $("add-role").value });
+    $("add").reset();
+  }, `${name} 계정을 추가했습니다.`);
+});
+$("reset").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("reset").dataset.name;
+  run("users-result", async () => {
+    await call("/api/users", { op: "password", name, password: $("reset-password").value });
+    $("reset").hidden = true;
+  }, `${name}의 비밀번호를 바꿨습니다.`);
+});
+$("reset-cancel").addEventListener("click", () => ($("reset").hidden = true));
+$("mine").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if ($("mine-new").value !== $("mine-again").value) return say("mine-result", "두 비밀번호가 서로 다릅니다.", true);
+  run("mine-result", async () => {
+    await call("/api/password", { current: $("mine-current").value, password: $("mine-new").value });
+    $("mine").reset();
+  }, "비밀번호를 바꿨습니다. 다른 곳에서 로그인한 창은 다시 로그인해야 합니다.");
+});
+$("retention").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const values = { keepDays: +$("keep").value, auditDays: +$("audit-days").value, backupKeep: +$("backup-keep").value };
+  const shorter = (now, before) => now && (!before || now < before);
+  if ((shorter(values.keepDays, info.keepDays) || shorter(values.auditDays, info.auditDays))
+    && !confirm("보관 기간을 줄이면 기간이 지난 기록을 바로 지웁니다. 계속할까요?")) return;
+  run("retention-result", () => call("/api/retention", values), "저장했습니다.");
+});
+$("backup").addEventListener("click", () => run("retention-result", () => call("/api/backup", {}), "백업했습니다."));
+for (const id of ["days", "by-user", "by-event"]) $(id).addEventListener("change", () => loadAudit().catch(() => {}));
+load().catch((e) => {
+  $("main").hidden = false;
+  say("mine-result", "서버와 통신하지 못했습니다. (" + e.message + ")", true);
+});
+</script>
+</body>
+</html>

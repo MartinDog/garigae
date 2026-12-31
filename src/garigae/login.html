@@ -14,12 +14,15 @@
 <body>
 <form class="card box" id="form">
   <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
-  <label>관리자 비밀번호
-    <input type="password" id="password" autocomplete="current-password" autofocus required>
+  <label>아이디
+    <input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
+  </label>
+  <label>비밀번호
+    <input type="password" id="password" autocomplete="current-password" required>
   </label>
   <p class="error" id="error" role="alert"></p>
   <button class="primary" type="submit" id="submit">로그인</button>
-  <p class="note">비밀번호를 잊었으면 서버를 garigae serve --setup으로 다시 실행해 새로 정하세요.</p>
+  <p class="note">예전 버전에서 올렸으면 아이디는 admin입니다. 관리자 비밀번호를 잊었으면 서버를 garigae serve --setup으로 다시 실행해 새로 정하세요.</p>
 </form>
 <script nonce="{{nonce}}">
 "use strict";
@@ -31,7 +34,7 @@ $("form").addEventListener("submit", async (e) => {
   try {
     const res = await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("password").value }),
+      body: JSON.stringify({ user: $("user").value.trim(), password: $("password").value }),
     });
     if (res.ok) return location.assign("/");
     $("error").textContent = (await res.json()).error || "로그인하지 못했습니다.";
