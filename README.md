@@ -142,6 +142,8 @@ Claude Code를 쓴다면 아래 명령어로 설치합니다.
 
 - [Claude Code 스킬 안내](skills/README.md) · [개발자 안내](ReadMeForDev.md)(터미널 명령, 서버 옵션, 탐지 규칙)
 - [브라우저 확장 안내](extension/README.md) · [ISMS-P 대응표](docs/isms-p.md) · [개인정보 처리방침](docs/privacy.md)
+- [무엇을 보내고 무엇을 남기나](docs/data.md)(확장의 권한, 지우는 방법) · [잘못 찾는 비율과 속도](docs/measure.md)
+- [변경 내용](CHANGELOG.md) · [보안 문제 알리기](SECURITY.md) · [앞으로의 계획](ROADMAP.md)
 
 ## English
 

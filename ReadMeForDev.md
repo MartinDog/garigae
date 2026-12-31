@@ -345,7 +345,13 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 
 ## 로드맵
 
-앞으로 넣을 기능과 넣지 않기로 한 기능은 [ROADMAP.md](ROADMAP.md)에 있습니다.
+앞으로 넣을 기능과 넣지 않기로 한 기능은 [ROADMAP.md](ROADMAP.md)에, 버전마다 달라진 것은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
+
+## 믿을 수 있는지 확인하기
+
+- [무엇을 보내고 무엇을 남기나](docs/data.md): 확장의 권한, 보내는 내용의 예시, 저장하는 것, 지우는 방법
+- [잘못 찾는 비율과 속도](docs/measure.md): 재는 방법과 결과, 남은 한계
+- [보안 문제 알리기](SECURITY.md)
 
 ## English
 
