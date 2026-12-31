@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 현황판</title>
+<style nonce="{{nonce}}">
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11, 11, 11, 0.10);
+    --wash: rgba(11, 11, 11, 0.05); --series: #257de0; --series-on: #519ced;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255, 255, 255, 0.10);
+      --wash: rgba(255, 255, 255, 0.07); --series: #338ced; --series-on: #6aabf1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 20px 48px; background: var(--page); color: var(--ink);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  h1 { margin: 0; font-size: 20px; }
+  h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sub, .note { color: var(--ink2); font-size: 12px; }
+  .note { margin: 2px 0 0; }
+  #updated { margin-left: auto; }
+
+  #filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+  #filters label { display: grid; gap: 2px; color: var(--ink2); font-size: 12px; }
+  select, button, .button {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+  }
+  select { min-width: 132px; max-width: 220px; }
+  button, .button { cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover, .button:hover { background: var(--wash); }
+  #csv { margin-left: auto; }
+
+  #error { margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  #content { display: grid; gap: 16px; transition: opacity 0.15s; }
+  #content.loading { opacity: 0.5; }
+  .card { margin: 0; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+  .head { display: flex; align-items: start; gap: 12px; margin-bottom: 12px; }
+  .head > :first-child { flex: 1; min-width: 0; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+  .tile .label { color: var(--ink2); font-size: 12px; }
+  .tile .value { font-size: 30px; font-weight: 600; line-height: 1.25; }
+
+  #plot svg { display: block; width: 100%; outline-offset: 4px; }
+  .tick { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .peak { fill: var(--ink); font-size: 12px; font-weight: 600; }
+  .gridline { stroke: var(--grid); stroke-width: 1; }
+  .baseline { stroke: var(--axis); stroke-width: 1; }
+  .bar { fill: var(--series); }
+  .bar.on { fill: var(--series-on); }
+  .hit { fill: transparent; }
+  .scroll { max-height: 240px; overflow: auto; }
+
+  .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .row {
+    display: grid; grid-template-columns: minmax(0, 46%) 1fr auto; align-items: center; gap: 10px;
+    width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; text-align: left;
+  }
+  button.row:hover, button.row:focus-visible { background: var(--wash); }
+  .row[aria-pressed="true"] .name { font-weight: 600; }
+  .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .track { height: 12px; }
+  .row .fill { display: block; height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--series); }
+  .row:hover .fill, .row:focus-visible .fill { background: var(--series-on); }
+  .row .num { font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
+  .row.rest { color: var(--ink2); }
+  .empty { color: var(--ink2); padding: 12px 6px; margin: 0; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px 6px 0; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--ink2); font-size: 12px; font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+  td.num, th.num { text-align: right; }
+  td.wide { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  .tablewrap { overflow: auto; max-height: 480px; }
+
+  details { color: var(--ink2); font-size: 12px; }
+  details code { display: block; margin: 8px 0 4px; padding: 8px 10px; border-radius: 6px; background: var(--wash); color: var(--ink); word-break: break-all; }
+
+  #tip {
+    position: fixed; z-index: 10; pointer-events: none; padding: 6px 10px; border-radius: 6px;
+    background: var(--ink); color: var(--surface); font-size: 12px; line-height: 1.4; white-space: nowrap;
+  }
+  #tip strong { display: block; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>garigae 현황판</h1>
+    <span class="sub">브라우저 확장이 가린 민감정보의 내역입니다. 값은 일부만 저장합니다.</span>
+    <span class="sub" id="updated"></span>
+  </header>
+
+  <form id="filters">
+    <label>기간
+      <select id="days">
+        <option value="7">최근 7일</option>
+        <option value="30" selected>최근 30일</option>
+        <option value="90">최근 90일</option>
+      </select>
+    </label>
+    <label>계정 <select id="account"></select></label>
+    <label>종류 <select id="category"></select></label>
+    <label>사이트 <select id="site"></select></label>
+    <a class="button" id="csv" href="/export.csv">CSV 내려받기</a>
+  </form>
+
+  <p id="error" role="alert" hidden></p>
+
+  <main id="content" class="loading">
+    <section class="tiles">
+      <div class="card tile"><div class="label">가린 민감정보</div><div class="value" id="t-findings">–</div></div>
+      <div class="card tile"><div class="label">가린 횟수</div><div class="value" id="t-events">–</div></div>
+      <div class="card tile"><div class="label">계정</div><div class="value" id="t-accounts">–</div></div>
+    </section>
+
+    <figure class="card">
+      <div class="head">
+        <div><h2>날짜별 가린 민감정보</h2><p class="note">건수 · 이 PC의 시간 기준</p></div>
+        <button type="button" id="toggle" aria-pressed="false">표로 보기</button>
+      </div>
+      <div id="plot"></div>
+      <div id="daily-table" class="scroll" hidden></div>
+    </figure>
+
+    <div class="three">
+      <section class="card"><div class="head"><div><h2>종류별</h2><p class="note">누르면 그 종류만 봅니다</p></div></div><div id="by-category"></div></section>
+      <section class="card"><div class="head"><div><h2>계정별</h2><p class="note">누르면 그 계정만 봅니다</p></div></div><div id="by-account"></div></section>
+      <section class="card"><div class="head"><div><h2>사이트별</h2><p class="note">누르면 그 사이트만 봅니다</p></div></div><div id="by-site"></div></section>
+    </div>
+
+    <section class="card">
+      <div class="head"><div><h2>최근 내역</h2><p class="note" id="recent-note"></p></div></div>
+      <div class="tablewrap" id="recent"></div>
+    </section>
+
+    <details class="card">
+      <summary>확장에 넣을 보고 주소</summary>
+      <code id="report"></code>
+      <span id="report-note"></span>
+    </details>
+  </main>
+</div>
+<div id="tip" hidden><strong></strong><span></span></div>
+
+<script nonce="{{nonce}}">
+"use strict";
+
+// 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
+const NAMES = {
+  PRIVATE_KEY: "개인키", JWT: "JWT", GITHUB_TOKEN: "GitHub 토큰", AWS_KEY: "AWS 액세스 키 ID",
+  AWS_SECRET: "AWS 시크릿 액세스 키", URL_PASSWORD: "접속 URL의 비밀번호", EMAIL: "이메일",
+  RRN: "주민등록번호", CARD: "카드번호", PHONE: "휴대폰 번호",
+};
+const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
+const KEYS = ["account", "category", "site"];
+const TOP = 10;
+const SVG = "http://www.w3.org/2000/svg";
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("ko-KR");
+const label = (key, value) => (key === "category" && NAMES[value]) || value || BLANK[key];
+
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  node.append(...children);
+  return node;
+}
+
+function svg(tag, attrs) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  return node;
+}
+
+const filters = { account: null, category: null, site: null };
+let data = null;
+
+function query() {
+  const q = new URLSearchParams({ days: $("days").value });
+  for (const key of KEYS) if (filters[key] !== null) q.set(key, filters[key]);
+  return q.toString();
+}
+
+async function load() {
+  $("content").classList.add("loading");
+  try {
+    const res = await fetch("/api/data?" + query(), { cache: "no-store" });
+    if (!res.ok) throw new Error("서버 응답 " + res.status);
+    data = await res.json();
+    $("error").hidden = true;
+    render();
+    $("updated").textContent = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) + " 기준";
+  } catch (e) {
+    $("error").textContent = "내역을 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요. (" + e.message + ")";
+    $("error").hidden = false;
+  }
+  $("content").classList.remove("loading");
+}
+
+function setFilter(key, value) {
+  filters[key] = value;
+  load();
+}
+
+// ── 말풍선 ──────────────────────────────────────────────
+const tip = $("tip");
+function showTip(x, y, strong, sub) {
+  tip.firstElementChild.textContent = strong;
+  tip.lastElementChild.textContent = sub;
+  tip.hidden = false;
+  const w = tip.offsetWidth;
+  const h = tip.offsetHeight;
+  tip.style.left = Math.max(8, Math.min(x - w / 2, innerWidth - w - 8)) + "px";
+  tip.style.top = (y - h - 10 < 8 ? y + 16 : y - h - 10) + "px";
+}
+const hideTip = () => (tip.hidden = true);
+
+// ── 조건 ────────────────────────────────────────────────
+function renderFilters() {
+  for (const key of KEYS) {
+    const values = data.options[key].slice();
+    if (filters[key] !== null && !values.includes(filters[key])) values.unshift(filters[key]);
+    const select = $(key);
+    select.replaceChildren(el("option", {}, "전체"), ...values.map((v) => el("option", {}, label(key, v))));
+    select.selectedIndex = filters[key] === null ? 0 : values.indexOf(filters[key]) + 1;
+    select.onchange = () => setFilter(key, select.selectedIndex ? values[select.selectedIndex - 1] : null);
+  }
+  $("csv").href = "/export.csv?" + query();
+}
+
+// ── 날짜별 차트 ─────────────────────────────────────────
+const WEEK = "일월화수목금토";
+function parseDay(day) {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+const longDay = (day) => {
+  const d = parseDay(day);
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
+};
+
+function niceStep(raw) {
+  const pow = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+  return Math.max(1, [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw));
+}
+
+let drawnWidth = 0;
+function drawDaily() {
+  const box = $("plot");
+  const W = box.clientWidth;
+  if (!data || !W) return;
+  drawnWidth = W;
+  const days = data.daily;
+  const n = days.length;
+  const H = 220;
+  const m = { l: 40, r: 18, t: 22, b: 26 };
+  const pw = W - m.l - m.r;
+  const ph = H - m.t - m.b;
+  const max = Math.max(...days.map((d) => d.count));
+  const step = niceStep(Math.max(max, 1) / 4);
+  const top = Math.max(1, Math.ceil(max / step)) * step;
+  const y = (v) => m.t + ph - (v / top) * ph;
+  const band = pw / n;
+  const bw = Math.max(1, Math.min(24, band - 2));
+
+  const root = svg("svg", {
+    viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img",
+    "aria-label": `날짜별 가린 민감정보, 최근 ${n}일. 화살표 키로 날짜를 옮길 수 있습니다. 같은 내용을 표로도 볼 수 있습니다.`,
+  });
+  for (let v = 0; v <= top; v += step) {
+    root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v ? "gridline" : "baseline" }));
+    const t = svg("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" });
+    t.textContent = fmt(v);
+    root.append(t);
+  }
+
+  const every = Math.ceil(64 / band);
+  const bars = [];
+  let peak = -1;
+  days.forEach((d, i) => {
+    const x = m.l + i * band + (band - bw) / 2;
+    if (d.count > 0) {
+      const h = (d.count / top) * ph;
+      const r = Math.min(4, bw / 2, h);
+      const yb = m.t + ph;
+      // 위쪽 끝만 둥글게, 기준선 쪽은 직각으로.
+      const bar = svg("path", {
+        class: "bar",
+        d: `M${x},${yb}V${yb - h + r}q0,${-r} ${r},${-r}H${x + bw - r}q${r},0 ${r},${r}V${yb}Z`,
+      });
+      root.append(bar);
+      bars[i] = bar;
+      if (peak < 0 || d.count >= days[peak].count) peak = i;
+    }
+    if ((n - 1 - i) % every === 0) {
+      const date = parseDay(d.day);
+      const t = svg("text", { x: x + bw / 2, y: H - 8, "text-anchor": "middle", class: "tick" });
+      t.textContent = `${date.getMonth() + 1}/${date.getDate()}`;
+      root.append(t);
+    }
+  });
+  if (peak >= 0) {
+    const cx = m.l + peak * band + band / 2;
+    const t = svg("text", {
+      x: Math.max(m.l + 14, Math.min(cx, W - m.r - 14)), y: y(days[peak].count) - 6,
+      "text-anchor": "middle", class: "peak",
+    });
+    t.textContent = fmt(days[peak].count);
+    root.append(t);
+  }
+
+  let active = -1;
+  function activate(i) {
+    if (bars[active]) bars[active].classList.remove("on");
+    active = i;
+    if (bars[i]) bars[i].classList.add("on");
+    const rect = root.getBoundingClientRect();
+    showTip(rect.left + m.l + i * band + band / 2, rect.top + y(days[i].count), fmt(days[i].count) + "건", longDay(days[i].day));
+  }
+  function deactivate() {
+    if (bars[active]) bars[active].classList.remove("on");
+    hideTip();
+  }
+  days.forEach((d, i) => {
+    const hit = svg("rect", { class: "hit", x: m.l + i * band, y: m.t, width: band, height: ph + m.b });
+    hit.addEventListener("pointerenter", () => activate(i));
+    root.append(hit);
+  });
+  root.addEventListener("pointerleave", deactivate);
+  root.addEventListener("focus", () => activate(active < 0 ? n - 1 : active));
+  root.addEventListener("blur", deactivate);
+  root.addEventListener("keydown", (e) => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (move) activate(Math.max(0, Math.min(n - 1, active + move)));
+    else if (e.key === "Home") activate(0);
+    else if (e.key === "End") activate(n - 1);
+    else return;
+    e.preventDefault();
+  });
+  box.replaceChildren(root);
+}
+
+function renderDailyTable() {
+  const rows = data.daily.slice().reverse().map((d) =>
+    el("tr", {}, el("td", {}, longDay(d.day)), el("td", { className: "num" }, fmt(d.count))));
+  $("daily-table").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, "날짜"), el("th", { className: "num" }, "건수"))),
+    el("tbody", {}, ...rows)));
+}
+
+$("toggle").addEventListener("click", () => {
+  const table = $("plot").hidden = !$("plot").hidden;
+  $("daily-table").hidden = !table;
+  $("toggle").textContent = table ? "차트로 보기" : "표로 보기";
+  $("toggle").setAttribute("aria-pressed", String(table));
+  if (!table) drawDaily();
+});
+new ResizeObserver(() => {
+  if ($("plot").clientWidth !== drawnWidth) drawDaily();
+}).observe($("plot"));
+
+// ── 순위 막대 ───────────────────────────────────────────
+function renderRanked(id, key, items) {
+  const box = $(id);
+  if (!items.length) return box.replaceChildren(el("p", { className: "empty" }, "내역이 없습니다."));
+  const total = items.reduce((sum, item) => sum + item.count, 0);
+  // 하나만 남으면 접지 않는다.
+  const shown = items.length > TOP + 1 ? items.slice(0, TOP) : items;
+  const rest = items.slice(shown.length);
+  const restCount = rest.reduce((sum, item) => sum + item.count, 0);
+  const max = Math.max(shown[0].count, restCount);
+
+  function row(tag, name, count) {
+    const fill = el("span", { className: "fill" });
+    fill.style.width = (count / max) * 100 + "%";
+    const node = el(tag, { className: "row" },
+      el("span", { className: "name" }, name),
+      el("span", { className: "track" }, fill),
+      el("span", { className: "num" }, fmt(count)));
+    const show = () => {
+      const r = fill.getBoundingClientRect();
+      showTip(r.left + r.width / 2, r.top, fmt(count) + "건", `${name} · 전체의 ${Math.round((count / total) * 100)}%`);
+    };
+    node.addEventListener("pointerenter", show);
+    node.addEventListener("pointerleave", hideTip);
+    node.addEventListener("focus", show);
+    node.addEventListener("blur", hideTip);
+    return node;
+  }
+
+  const rows = shown.map((item) => {
+    const node = row("button", label(key, item.name), item.count);
+    node.type = "button";
+    const selected = filters[key] === item.name;
+    node.setAttribute("aria-pressed", String(selected));
+    node.addEventListener("click", () => {
+      hideTip();
+      setFilter(key, selected ? null : item.name);
+    });
+    return node;
+  });
+  if (rest.length) {
+    const node = row("div", `그 외 ${fmt(rest.length)}개`, restCount);
+    node.classList.add("rest");
+    rows.push(node);
+  }
+  box.replaceChildren(...rows);
+}
+
+// ── 최근 내역 ───────────────────────────────────────────
+function renderRecent() {
+  const shown = data.recent.length;
+  const total = data.totals.findings;
+  $("recent-note").textContent = total > shown
+    ? `${fmt(total)}건 중 최근 ${fmt(shown)}건입니다. 전체는 CSV로 내려받으세요.`
+    : `${fmt(total)}건`;
+  if (!shown) {
+    return $("recent").replaceChildren(el("p", { className: "empty" },
+      "이 기간에 받은 보고가 없습니다. 확장의 '보고 주소'가 아래 주소로 설정되어 있는지 확인하세요."));
+  }
+  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "보낸 PC의 주소"].map((t) => el("th", {}, t));
+  const rows = data.recent.map((r) => el("tr", {},
+    el("td", {}, r.time),
+    el("td", {}, label("account", r.account)),
+    el("td", {}, label("site", r.site)),
+    el("td", {}, label("category", r.category)),
+    el("td", { className: "wide", title: r.value }, r.value),
+    el("td", {}, r.ip)));
+  $("recent").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
+}
+
+function render() {
+  renderFilters();
+  $("t-findings").textContent = fmt(data.totals.findings) + "건";
+  $("t-events").textContent = fmt(data.totals.events) + "회";
+  $("t-accounts").textContent = fmt(data.totals.accounts) + "개";
+  if (!$("plot").hidden) drawDaily();
+  renderDailyTable();
+  renderRanked("by-category", "category", data.categories);
+  renderRanked("by-account", "account", data.accounts);
+  renderRanked("by-site", "site", data.sites);
+  renderRecent();
+
+  $("report").textContent = location.origin + data.reportPath;
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  $("report-note").textContent =
+    (local ? "다른 PC의 확장에는 127.0.0.1 대신 이 PC의 주소를 넣어야 합니다. " : "")
+    + (data.keepDays > 0 ? `내역은 ${fmt(data.keepDays)}일 동안 보관한 뒤 지웁니다.` : "내역을 지우지 않고 보관합니다.");
+}
+
+$("days").addEventListener("change", load);
+$("filters").addEventListener("submit", (e) => e.preventDefault());
+addEventListener("scroll", hideTip, true);
+setInterval(() => document.hidden || load(), 60000);
+load();
+</script>
+</body>
+</html>

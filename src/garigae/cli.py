@@ -39,7 +39,8 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="garigae",
         description="붙여넣기 전에 로그와 코드의 키·개인정보를 가립니다.",
-        epilog="설정: garigae config --help  |  종료 코드: 0 정상, 1 --check에서 발견, 2 오류",
+        epilog="설정: garigae config --help  |  관리 서버: garigae serve --help  |  "
+        "종료 코드: 0 정상, 1 --check에서 발견, 2 오류",
     )
     p.add_argument("files", nargs="*", metavar="FILE", help="생략하면 표준 입력")
     p.add_argument("--clip", action="store_true", help="클립보드 내용을 바로 가림")
@@ -137,12 +138,16 @@ def _run(argv: List[str]) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    # 이름이 config나 hook인 파일은 ./config처럼 경로로 적는다.
+    # 이름이 config, hook, serve인 파일은 ./config처럼 경로로 적는다.
     if argv[:1] == ["hook"]:
         return hook.main()  # 실패하면 Claude Code가 프롬프트를 막도록 예외를 그대로 둔다.
     try:
         if argv[:1] == ["config"]:
             return _config(argv[1:])
+        if argv[:1] == ["serve"]:
+            from . import server  # 훅이 느려지지 않게, 쓸 때만 불러온다.
+
+            return server.main(argv[1:])
         return _run(argv)
     except clipboard.ClipboardError as e:
         print(f"garigae: 클립보드를 가리지 못했습니다. {e}", file=sys.stderr)

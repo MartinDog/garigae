@@ -41,7 +41,7 @@ ChatGPT 같은 웹 챗봇에 보내기 전에 API 키와 개인정보를 가리�
 
 - 입력한 글 전체와 값 전체는 보내지 않습니다. 값은 `k***@example.com`, `900101-1******`, `AKIA…EFGH`처럼 일부만 보입니다.
 - 본문은 JSON이지만 `Content-Type`은 `text/plain`입니다. 받는 쪽에 CORS 설정이 없어도 보낼 수 있게 하기 위해서입니다.
-- 받는 프로그램은 아직 제공하지 않습니다. `POST`를 받아 저장할 수 있는 주소면 됩니다.
+- 받는 프로그램은 `garigae serve`입니다. 실행하면 넣을 보고 주소를 알려 줍니다. [관리 서버](../README.md#관리-서버)를 보세요. `POST`를 받아 저장할 수 있는 다른 주소를 써도 됩니다.
 - 보고에 실패해도 가림은 그대로 동작합니다.
 
 ## 회사에서 강제 적용하기
@@ -66,7 +66,7 @@ Linux 예시 (`/etc/opt/chrome/policies/managed/garigae.json`):
   "IncognitoModeAvailability": 1,
   "3rdparty": {
     "extensions": {
-      "확장ID": { "expose": [], "account": "kim", "reportUrl": "https://example.com/report" }
+      "확장ID": { "expose": [], "account": "kim", "reportUrl": "http://192.168.0.10:8787/report/보고키" }
     }
   }
 }
@@ -85,7 +85,7 @@ Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\확장ID\policy]
 "account"="kim"
-"reportUrl"="https://example.com/report"
+"reportUrl"="http://192.168.0.10:8787/report/보고키"
 ```
 
 확인한 범위: Linux의 크로미움에서 `3rdparty` 정책이 설정을 잠그고 사용자의 설정보다 우선하는 것까지 확인했습니다. 강제 설치와 윈도우 레지스트리 예시는 확인하지 못했습니다. 적용한 뒤 `chrome://policy`에서 확인하세요.

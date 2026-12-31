@@ -1,8 +1,8 @@
 # garigae (가리개)
 
-**로그나 코드를 AI에게 보내기 전에 API 키와 개인정보를 가려 주는 도구입니다.** 터미널 명령(CLI), Claude Code 플러그인, 브라우저 확장으로 쓸 수 있습니다.
+**로그나 코드를 AI에게 보내기 전에 API 키와 개인정보를 가려 주는 도구입니다.** 터미널 명령(CLI), Claude Code 플러그인, 브라우저 확장으로 쓸 수 있고, 회사에서는 가린 내역을 관리 서버의 현황판으로 모아 볼 수 있습니다. 작은 회사도 쓸 수 있는 생성형 AI용 DLP(데이터 유출 방지)를 목표로 합니다.
 
-> **garigae** masks secrets and Korean personal data (API keys, tokens, resident registration numbers, phone numbers, emails, card numbers) *before* you paste logs into ChatGPT, Claude, Slack or a GitHub issue. Zero-dependency Python CLI and Claude Code plugin. See [English](#english).
+> **garigae** masks secrets and Korean personal data (API keys, tokens, resident registration numbers, phone numbers, emails, card numbers) *before* you paste logs into ChatGPT, Claude, Slack or a GitHub issue. A small open-source DLP (data loss prevention) for AI use: zero-dependency Python CLI, Claude Code plugin, browser extension and a self-hosted report dashboard. See [English](#english).
 
 ```console
 $ cat error.log | garigae
@@ -89,6 +89,47 @@ Claude Code의 입력 훅은 프롬프트를 고쳐 쓸 수 없어서, 자동으
 ## 브라우저 확장
 
 ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글은 가려서 붙여넣고, 직접 입력한 민감정보는 보내는 순간에 전송을 막고 그 자리에서 가립니다. 서버가 필요 없고, 회사는 브라우저 정책으로 설치와 설정을 강제할 수 있습니다. 설치, 관리자 설정, 한계는 [extension/README.md](extension/README.md)에 있습니다.
+
+## 관리 서버
+
+브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에서 명령 한 줄로 실행합니다. Python만 있으면 되고 데이터베이스를 따로 설치하지 않습니다.
+
+![garigae 현황판](docs/dashboard.png)
+
+*가짜 내역으로 찍은 화면입니다.*
+
+```console
+$ garigae serve --host 0.0.0.0
+garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요.
+  현황판     http://127.0.0.1:8787/
+  사용자     admin
+  비밀번호   (처음 실행할 때 한 번만 보여 줍니다)
+  보고 주소  http://192.168.0.10:8787/report/...
+```
+
+1. 출력된 **보고 주소**를 각 PC의 확장 옵션이나 브라우저 정책의 `reportUrl`에 넣습니다. 주소는 현황판 맨 아래에서 다시 볼 수 있습니다.
+2. 브라우저로 **현황판** 주소를 열고 `admin`과 비밀번호로 로그인합니다.
+
+현황판에서는 날짜별 건수, 종류·계정·사이트별 순위, 최근 내역을 보고 CSV로 내려받을 수 있습니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있습니다.
+
+| | 내용 |
+|---|---|
+| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 보낸 PC의 IP 주소, 받은 시각 |
+| 저장하지 않는 것 | 입력한 글 전체, 값 전체 |
+| 보관 기간 | 90일 뒤에 지움 (`--keep-days`로 변경) |
+| 저장 위치 | 설정 파일이 있는 폴더의 `reports.db` (`--data`로 변경) |
+
+옵션은 `garigae serve --help`로 볼 수 있습니다. 비밀번호를 잊었으면 `--reset-password`로 새로 만듭니다.
+
+쓰기 전에 알아 둘 점:
+
+- **사내망에서만 쓰세요.** 인터넷에서 접속할 수 있게 열어 두지 마세요.
+- 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. `--cert`와 `--key`로 HTTPS를 켤 수 있지만, 직접 만든 인증서는 각 PC가 신뢰하도록 등록해야 확장이 보고를 보낼 수 있습니다.
+- 서버가 꺼져 있는 동안의 보고는 사라집니다. 확장은 다시 보내지 않습니다.
+- 보고 주소를 아는 사람은 가짜 보고를 보낼 수 있습니다. 보고 주소로는 현황판을 볼 수 없습니다.
+- 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
+- 직원의 사용 내역을 모으는 기능입니다. 직원에게 알리고, 개인정보 보호 관련 법에 맞는지 확인한 뒤 쓰세요.
+- Linux에서 확인했습니다. macOS와 Windows, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 확인하지 못했습니다.
 
 ## 설정
 
@@ -177,12 +218,14 @@ A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [ex
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
+
 It is rule-based and does not find names, addresses, bank account numbers or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 
 ## 개발
 
 ```console
-$ python -m unittest discover tests
+$ python -m unittest discover tests                # 탐지 규칙, CLI, 훅, 관리 서버
 $ node --test extension/test/rules.test.js
 $ claude plugin validate .
 ```
