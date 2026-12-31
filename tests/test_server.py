@@ -369,6 +369,14 @@ class Http(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)
 
+    def enroll(self, account):
+        path = "/join/%s/extension.zip?account=%s" % (self.app.settings["join_key"], account)
+        z = zipfile.ZipFile(io.BytesIO(self.request(path)[2]))
+        return json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"]
+
+    def devices(self):
+        return {d["name"]: d for d in self.data()["devices"]}
+
 
 class Reports(Http):
     def test_report_is_stored_and_shown(self):
@@ -491,6 +499,21 @@ class Setup(Http):
         self.report()
         self.assertEqual(self.store._query("SELECT account, value FROM finding", []), [("kim", ""), ("kim", "")])
         self.assertIn("기록 기본형", self.store.audit({"event": "setup"})[0][4])
+
+    def test_the_wizard_can_start_from_an_industry(self):
+        info = json.loads(self.request("/api/setup?token=" + self.app.setup_token)[2])
+        self.assertEqual([p["id"] for p in info["presets"]], ["office", "clinic", "tax", "shop", "dev"])
+        self.assertEqual(self.setup(preset="hospital")[0], 400)
+        self.assertEqual(self.setup(preset="clinic")[0], 200)
+        policy = self.app.policy
+        self.assertEqual((policy["actions"]["RRN"], policy["actions"]["PHONE"], policy["files"]), ("block", "mask", "strict"))
+        self.assertIn("업종 병·의원, 약국", self.store.audit({"event": "setup"})[0][4])
+
+    def test_the_wizard_leaves_the_policy_alone_without_an_industry(self):
+        self.app.set_policy(server.clean_policy({"actions": {"EMAIL": "allow"}, "words": ["가온"]}))
+        self.assertEqual(self.setup(preset="")[0], 200)
+        self.assertEqual((self.app.policy["actions"]["EMAIL"], self.app.policy["words"]), ("allow", ["가온"]))
+        self.assertNotIn("업종", self.store.audit({"event": "setup"})[0][4])
 
     def test_the_wizard_can_pick_another_level(self):
         self.assertEqual(self.setup(collect="detail")[0], 200)
@@ -811,7 +834,8 @@ class Join(Http):
         self.assertNotIn(key, (self.app.settings["report_key"], self.app.settings["join_key"]))
         self.assertEqual(deploy["account"], "김철수")
         # 지금의 회사 정책이 들어 있어, 서버에서 처음 받기 전에도 그대로 가린다.
-        self.assertEqual(deploy["policy"], dict(self.app.policy, collect="detail", version=self.app.policy_version))
+        self.assertEqual(deploy["policy"], dict(self.app.sent_policy, version=self.app.policy_version))
+        self.assertEqual(sorted(deploy["policy"]), ["actions", "collect", "files", "version", "words"])
         self.assertEqual(sorted(deploy), ["account", "policy", "reportUrl"])
         # 내려받을 때마다 다른 키를 내준다. 키 자체는 저장하지 않는다.
         other = json.loads(self.unzip(self.join + "/extension.zip?account=kim").read("garigae-extension/deploy.json"))
@@ -857,14 +881,6 @@ class Join(Http):
 
 class Devices(Http):
     """직원 PC마다 내준 키, 다시 온 보고, 확장이 알려 주는 버전."""
-
-    def enroll(self, account):
-        path = "/join/%s/extension.zip?account=%s" % (self.app.settings["join_key"], account)
-        z = zipfile.ZipFile(io.BytesIO(self.request(path)[2]))
-        return json.loads(z.read("garigae-extension/deploy.json"))["reportUrl"]
-
-    def devices(self):
-        return {d["name"]: d for d in self.data()["devices"]}
 
     def manage(self, **body):
         status, _, raw = self.request("/api/devices", json_body=body)
@@ -942,8 +958,8 @@ class Devices(Http):
                          (json.loads((server.extension_dir() / "manifest.json").read_text("utf-8"))["version"],
                           self.app.policy_version))
         # 내려받기만 하고 아직 넣지 않았다.
-        self.assertEqual(self.devices()["kim"], {"id": mock.ANY, "name": "kim", "last": "", "days": None,
-                                                 "version": "", "policy": "", "shared": False})
+        self.assertEqual(self.devices()["kim"], {"id": mock.ANY, "name": "kim", "last": "", "days": None, "version": "",
+                                                 "policy": "", "shared": False, "expected": self.app.policy_version})
         current = json.loads(self.request(url + "?v=0.9.0&p=" + "0" * 12)[2])["version"]
         self.assertEqual(current, self.app.policy_version)
         kim = self.devices()["kim"]
@@ -1008,6 +1024,221 @@ class Devices(Http):
             self.assertEqual(self.request(path)[0], 400)
 
 
+class Books(Http):
+    """사내 사전. 금칙어를 묶음으로 나누고 묶음마다 받을 PC를 정한다."""
+
+    def save(self, **policy):
+        status, _, raw = self.request("/api/policy", json_body=policy)
+        return status, json.loads(raw)
+
+    def fetch(self, report_url, query=""):
+        return json.loads(self.request(report_url.replace("/report/", "/policy/") + query)[2])
+
+    def test_a_bundle_goes_only_to_the_chosen_pcs(self):
+        kim, lee = self.enroll("kim"), self.enroll("lee")
+        self.login()
+        status, about = self.save(words=["공통어"], books=[
+            {"name": "프로젝트", "words": ["가온", "Gaon"], "to": ["kim", "kim", ""], "some": True},
+            {"name": "용어", "words": ["사내망", "공통어"]},
+            {"name": "", "words": []},  # 비워 둔 묶음은 버린다.
+        ])
+        self.assertEqual(status, 200)
+        self.assertEqual(about["books"], [{"name": "프로젝트", "words": ["가온", "Gaon"], "to": ["kim"]},
+                                          {"name": "용어", "words": ["사내망", "공통어"], "to": []}])
+        self.assertEqual(about["accounts"], ["kim", "lee"])
+        mine, others = self.fetch(kim), self.fetch(lee)
+        self.assertEqual(mine["words"], ["공통어", "가온", "Gaon", "사내망"])
+        self.assertEqual(others["words"], ["공통어", "사내망"])
+        self.assertNotEqual(mine["version"], others["version"])
+        # 확장은 묶음의 이름도, 누가 받는지도 알지 못한다.
+        self.assertEqual(sorted(mine), ["actions", "collect", "files", "version", "words"])
+        # 공용 주소에서는 이름을 확장이 알려 준다. kim이라고 해도 주지 않는다.
+        self.assertEqual(self.fetch(self.report_url, "?account=kim"), others)
+        # 새로 내려받는 설치 파일에도 그 PC가 받을 말만 넣는다.
+        path = "/join/%s/extension.zip?account=%s" % (self.app.settings["join_key"], "lee")
+        deploy = json.loads(zipfile.ZipFile(io.BytesIO(self.request(path)[2])).read("garigae-extension/deploy.json"))
+        self.assertEqual(deploy["policy"], others)
+
+    def test_each_pc_is_compared_with_its_own_policy(self):
+        kim, lee = self.enroll("kim"), self.enroll("lee")
+        self.login()
+        self.save(books=[{"name": "프로젝트", "words": ["가온"], "to": ["kim"]}])
+        for url in (kim, lee):
+            self.fetch(url, "?v=0.9.1&p=" + self.fetch(url)["version"])
+        d = self.devices()
+        self.assertEqual((d["kim"]["policy"], d["lee"]["policy"]), (d["kim"]["expected"], d["lee"]["expected"]))
+        self.assertNotEqual(d["kim"]["expected"], d["lee"]["expected"])
+        self.assertEqual(d["lee"]["expected"], self.data()["policyVersion"])
+        # 묶음을 바꾸면 그 묶음을 받는 PC만 정책이 달라진다.
+        self.save(books=[{"name": "프로젝트", "words": ["가온", "한빛"], "to": ["kim"]}])
+        d = self.devices()
+        self.assertNotEqual(d["kim"]["policy"], d["kim"]["expected"])
+        self.assertEqual(d["lee"]["policy"], d["lee"]["expected"])
+
+    def test_the_log_counts_words_but_does_not_name_them(self):
+        self.login()
+        self.save(books=[{"name": "프로젝트", "words": ["가온", "한빛"], "to": ["kim"]}])
+        self.save(books=[{"name": "프로젝트", "words": ["가온"], "to": []}, {"name": "용어", "words": ["사내망"]}])
+        self.save(books=[{"name": "용어", "words": ["사내망"]}])
+        log = [row[4] for row in self.store.audit({"event": "policy"})]
+        self.assertEqual(log, ["사내 사전 '프로젝트' 삭제",
+                               "사내 사전 '프로젝트': 말 2개 → 1개, 받는 PC 1대 → 모든 PC, 사내 사전 '용어' 추가 (말 1개, 받는 PC 모든 PC)",
+                               "사내 사전 '프로젝트' 추가 (말 2개, 받는 PC 1대)"])
+        self.assertNotIn("가온", " ".join(log))
+        # 월간 보고서의 금칙어 수에는 묶음의 말도 들어간다.
+        self.save(words=["공통어", "사내망"], books=[{"name": "용어", "words": ["사내망", "가온"]}])
+        month = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
+        self.assertEqual(month["words"], 3)
+
+    def test_bundles_are_checked(self):
+        self.login()
+        many = ["말%03d" % i for i in range(150)]
+        for books, message in (
+            ("x", "형식"),
+            ([{"name": "이름", "words": "x"}], "형식"),
+            ([{"name": "", "words": ["가온"]}], "이름을 적으세요"),
+            ([{"name": "같음", "words": ["가온"]}, {"name": "같음", "words": ["한빛"]}], "이름이 같은"),
+            ([{"name": "프로젝트", "words": ["가온"], "to": [], "some": True}], "받을 PC를 고르세요"),
+            ([{"name": "프로젝트", "words": ["가"]}], ""),  # 금칙어의 길이 규칙을 그대로 따른다.
+            ([{"name": "묶음%d" % i, "words": ["가온"]} for i in range(21)], "20개까지"),
+            ([{"name": "큰 묶음", "words": many, "to": ["kim"]}, {"name": "둘째", "words": ["단어%02d" % i for i in range(60)],
+              "to": ["kim", "lee"]}], "kim PC에 210개"),
+            ([{"name": "큰 묶음", "words": many}, {"name": "둘째", "words": ["단어%02d" % i for i in range(60)]}], "모든 PC에 210개"),
+        ):
+            with self.subTest(message=message):
+                status, body = self.save(books=books)
+                self.assertEqual(status, 400)
+                self.assertIn(message, body["error"])
+        self.assertNotIn("policy", self.app.settings)
+        # lee는 60개만 받으므로 괜찮다. kim도 200개까지는 받는다.
+        self.assertEqual(self.save(books=[{"name": "큰 묶음", "words": many[:140], "to": ["kim"]},
+                                          {"name": "둘째", "words": ["단어%02d" % i for i in range(60)]}])[0], 200)
+
+    def test_viewers_do_not_see_bundles(self):
+        self.login()
+        self.save(books=[{"name": "프로젝트", "words": ["가온"]}])
+        self.request("/api/users", json_body={"op": "add", "name": "view", "role": "viewer", "password": PASSWORD})
+        self.assertEqual(self.login(user="view"), 200)
+        about = json.loads(self.request("/api/policy")[2])
+        self.assertEqual((about["books"], about["words"]), ([], []))
+        self.assertNotIn("accounts", about)
+
+
+class Checkup(Http):
+    """보안 점검. 서버가 설정을 살펴보고, 점검한 사실과 고친 것을 접속 기록에 남긴다."""
+
+    def checkup(self, body=None):
+        status, _, raw = self.request("/api/checkup", json_body=body)
+        self.assertEqual(status, 200)
+        return json.loads(raw)
+
+    def states(self):
+        return {item["id"]: item["state"] for item in self.checkup()["items"]}
+
+    def current(self):
+        """공용 주소로 설치한 PC 한 대가 지금의 확장과 정책을 쓰고 있다."""
+        self.request(self.report_url.replace("/report/", "/policy/") + "?account=kim&v=%s&p=%s"
+                     % (server.extension_version(), self.app.policy_version))
+
+    def test_only_admins_see_it(self):
+        self.assertEqual(self.request("/api/checkup")[0], 401)
+        self.assertEqual(self.request("/api/checkup", json_body={})[0], 401)
+        self.assertIn("<title>로그인 - 가리개 DLP", self.request("/checkup")[2].decode("utf-8"))
+        self.login()
+        page = self.request("/checkup")[2].decode("utf-8")
+        self.assertIn("<title>보안 점검 - 가리개 DLP", page)
+        self.assertNotIn("{{", page)
+        self.request("/api/users", json_body={"op": "add", "name": "view", "role": "viewer", "password": PASSWORD})
+        self.assertEqual(self.login(user="view"), 200)
+        self.assertEqual(self.request("/api/checkup")[0], 403)
+        self.assertEqual(self.request("/api/checkup", json_body={})[0], 403)
+        self.assertIn("<title>현황판 - 가리개 DLP", self.request("/checkup")[2].decode("utf-8"))
+        self.assertEqual(json.loads(self.request("/api/alerts")[2])["alerts"], [])  # 열람자에게는 점검하라고 알리지 않는다.
+
+    def test_a_new_server_only_lacks_pcs(self):
+        self.login()
+        self.app.settings["collect"] = "basic"  # 새 서버의 기본값
+        data = self.checkup()
+        self.assertEqual({i["id"]: i["state"] for i in data["items"] if i["state"] != "ok"}, {"backup": "note", "devices": "warn"})
+        self.assertEqual((data["last"], data["history"], len(data["manual"])), (None, [], 5))
+        for item in data["items"]:
+            self.assertEqual(bool(item["fix"]), item["state"] in ("warn", "bad"), item)
+
+    def test_finds_what_needs_fixing(self):
+        self.login()
+        # 직원 PC: 공용 주소, 예전 버전, 정책을 받지 못함, 오래 접속하지 않음
+        self.current()
+        self.request(self.enroll("old").replace("/report/", "/policy/") + "?v=0.1.0&p=" + "0" * 12)
+        self.request(self.enroll("late").replace("/report/", "/policy/") + "?v=%s&p=%s" % (server.extension_version(), "0" * 12))
+        self.store.touch("gone", time.time() - 8 * 86400)
+        # 정책과 설정
+        self.request("/api/policy", json_body={"actions": {"EMAIL": "allow", "NAME": "allow"}, "files": "allow"})
+        self.app.settings.update(keep_days=0, collect="detail", backup_keep=0)
+        items = {item["id"]: item for item in self.checkup()["items"]}
+        # 정책을 바꿨으니 조금 전까지 맞던 PC도 아직 받지 못한 것이다.
+        for key, count in (("shared", 2), ("outdated", 1), ("behind", 2), ("quiet", 1), ("devices", 4)):
+            self.assertIn("%d대" % count, items[key]["text"], key)
+        self.enroll("waiting")  # 내려받기만 한 PC는 예전 버전으로도, 조용한 PC로도 세지 않는다.
+        items["devices"]["text"] = items["devices"]["text"].replace("4대", "5대")
+        self.assertEqual(self.checkup()["items"], list(items.values()))
+        self.assertEqual({key: item["state"] for key, item in items.items() if item["state"] != "ok"}, {
+            "shared": "warn", "outdated": "warn", "behind": "warn", "quiet": "warn", "allow": "warn", "files": "warn",
+            "keep": "warn", "collect": "note", "backup": "bad"})
+        self.assertIn("이메일, 이름", next(i["text"] for i in self.checkup()["items"] if i["id"] == "allow"))
+        # 백업: 같은 디스크에 있으면 알린다.
+        self.app.settings["backup_keep"] = 7
+        self.app.backup("admin")
+        self.assertEqual(self.states()["backup"], "warn")
+        with mock.patch.object(server, "_same_disk", return_value=False):
+            self.assertEqual(self.states()["backup"], "ok")
+        self.app.backup_error = "백업하지 못했습니다."
+        self.assertEqual(self.states()["backup"], "bad")
+        # 접속 기록을 누가 고쳤다.
+        with self.store.lock, self.store.db:
+            self.store.db.execute("UPDATE audit SET detail = 'x' WHERE id = (SELECT MIN(id) FROM audit)")
+        self.assertEqual(self.states()["audit"], "bad")
+
+    def test_a_server_on_the_office_network(self):
+        states = lambda: {item["id"]: item["state"] for item in self.app.checkup()}
+        self.app.settings["host"] = "0.0.0.0"
+        with mock.patch.object(server, "_lan_address", return_value="192.168.0.10"):
+            self.app.note_address()
+            self.assertEqual((states()["https"], states()["address"]), ("bad", "ok"))
+        with mock.patch.object(server, "_lan_address", return_value="192.168.0.99"):
+            self.assertEqual(states()["address"], "bad")
+        self.app.scheme = "https"
+        self.assertEqual(states()["https"], "ok")
+        for left, state in ((-1, "bad"), (20, "warn"), (400, "ok")):
+            with mock.patch.object(server.App, "cert_days", left):
+                self.assertEqual(states()["cert"], state)
+
+    def test_a_record_says_what_was_fixed(self):
+        self.login()
+        alerts = lambda: [a["href"] for a in json.loads(self.request("/api/alerts")[2])["alerts"]]
+        self.assertEqual(alerts(), ["/checkup"])
+        self.app.settings["keep_days"] = 0
+        data = self.checkup({"manual": ["notice", "offsite", "없는 것"]})
+        self.assertEqual(data["history"][0][1:], [
+            "admin", "고칠 것 2건: 내역 보관 기간, 확장을 설치한 PC · 직접 확인 2/5: 고지와 동의, 백업 따로 보관"])
+        self.assertTrue(data["last"])
+        self.assertEqual(alerts(), [])
+        # 고친 뒤에 다시 기록하면 무엇을 고쳤는지 남는다.
+        self.app.settings["keep_days"] = 90
+        self.current()
+        data = self.checkup({})
+        self.assertEqual(data["history"][0][2], "고칠 것 1건: 공용 주소를 쓰는 PC · 고침: 내역 보관 기간, 확장을 설치한 PC · 직접 확인 0/5")
+        self.assertEqual([row[3] for row in self.store.audit({"event": "checkup"})], ["checkup", "checkup"])
+        self.assertTrue(self.store.audit_ok())
+        self.assertEqual(self.request("/api/checkup", json_body={"manual": "notice"})[0], 400)
+        # 월간 보고서에 마지막 점검일과 남은 것의 수가 나온다.
+        month = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
+        self.assertEqual(month["checkup"], {"day": datetime.now().strftime("%Y-%m-%d"), "open": 1})
+        # 한 달이 지나면 다시 알린다.
+        self.app.settings["checkup"]["at"] -= 31 * 86400
+        self.assertEqual(alerts(), ["/checkup"])
+        self.assertIn("31일", json.loads(self.request("/api/alerts")[2])["alerts"][0]["text"])
+
+
 class Policy(Http):
     def setUp(self):
         super().setUp()
@@ -1061,6 +1292,23 @@ class Policy(Http):
                 self.assertEqual(status, 400)
                 self.assertTrue(json.loads(body)["error"])
         self.assertNotIn("policy", self.app.settings)
+
+    def test_presets_fill_the_form(self):
+        self.login()
+        presets = {p["id"]: p for p in json.loads(self.request("/api/policy")[2])["presets"]}
+        self.assertEqual(list(presets), ["office", "clinic", "tax", "shop", "dev"])
+        for preset in presets.values():
+            self.assertEqual(sorted(preset["actions"]), sorted(server.LABELS[:-1] + ["WORD"]))
+            self.assertTrue(set(preset["actions"].values()) <= set(server.ACTIONS))
+            self.assertNotIn("allow", preset["actions"].values())  # 추천은 어떤 종류도 검사에서 빼지 않는다.
+            self.assertIn(preset["files"], ("warn", "strict"))
+            self.assertTrue(preset["name"] and preset["note"])
+            # 화면이 채운 값을 그대로 저장할 수 있다.
+            self.assertEqual(self.request("/api/policy", json_body={"actions": preset["actions"], "files": preset["files"]})[0], 200)
+        self.assertEqual(set(presets["office"]["actions"].values()), {"mask"})
+        self.assertEqual([presets["clinic"]["actions"][label] for label in ("RRN", "PASSPORT", "DRIVER", "NAME")],
+                         ["block", "block", "block", "mask"])
+        self.assertEqual((presets["dev"]["actions"]["PRIVATE_KEY"], presets["dev"]["actions"]["EMAIL"]), ("block", "warn"))
 
     def test_broken_file_masks_everything(self):
         self.app.settings["policy"] = {"actions": {"PHONE": "allow", "X": "allow"}}
@@ -1153,6 +1401,8 @@ class Files(Http):
         self.assertEqual(self.request("/api/alerts")[0], 401)
         self.login()
         alerts = lambda: json.loads(self.request("/api/alerts")[2])["alerts"]
+        self.assertEqual([a["href"] for a in alerts()], ["/checkup"])  # 보안 점검을 한 적이 없다.
+        self.app.record_checkup([])
         self.assertEqual(alerts(), [])
         self.store.touch("lee", time.time() - 8 * 86400)
         self.app.backup_error = "백업하지 못했습니다."

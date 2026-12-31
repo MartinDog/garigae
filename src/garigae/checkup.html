@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>보안 점검 - 가리개 DLP</title>
+<style nonce="{{nonce}}">
+{{theme}}
+{{shell}}
+  .wrap { max-width: 1100px; margin: 0; }
+  .note { margin: 4px 0 12px; }
+  td, th { vertical-align: top; text-align: left; }
+  td:nth-child(1), td:nth-child(2) { white-space: nowrap; }
+  td:nth-child(2) { font-weight: 600; }
+  .state { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid; }
+  .state.ok { color: #1a6b3c; background: #eaf6ee; border-color: #bfe0cb; }
+  .state.note { color: #4a5568; background: #f1f4f8; border-color: #d5dce8; }
+  .state.warn { color: #7a5200; background: #fff5dc; border-color: #f0d9a8; }
+  .state.bad { color: #a12020; background: #fdecec; border-color: #f3c2c2; }
+  .scroll { overflow-x: auto; }
+  #manual label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
+  input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--main); }
+  .save { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; }
+  .error { min-height: 0; }
+  #history td:last-child { white-space: normal; overflow-wrap: anywhere; }
+</style>
+</head>
+<body class="inside">
+{{side}}
+<main class="wrap" id="main" hidden>
+  <p class="sub">설정에 빠진 것이 없는지 서버가 살펴봅니다. 고친 뒤에 기록을 남기면, 언제 점검했고 무엇을 고쳤는지가 접속 기록에 남습니다.</p>
+  <section class="card">
+    <h2 id="summary"></h2>
+    <div class="scroll"><table>
+      <thead><tr><th>상태</th><th>항목</th><th>지금</th><th>고치는 방법</th></tr></thead>
+      <tbody id="items"></tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>직접 확인할 것</h2>
+    <p class="note">서버가 알 수 없는 것들입니다. 확인한 것에 표시하면 기록에 함께 남습니다.</p>
+    <div id="manual"></div>
+  </section>
+  <section class="card">
+    <h2>점검 기록</h2>
+    <p class="note" id="last"></p>
+    <div class="save"><button type="button" class="primary" id="record">지금 결과를 기록으로 남기기</button><span id="message" role="status"></span></div>
+    <div class="scroll"><table>
+      <thead><tr><th>시각</th><th>사용자</th><th>내용</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table></div>
+  </section>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+const make = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const ORDER = ["bad", "warn", "note", "ok"];
+
+function say(text, error) {
+  $("message").textContent = text;
+  $("message").className = error ? "error" : "sub";
+}
+
+function render(data) {
+  const open = data.items.filter((item) => item.state === "bad" || item.state === "warn").length;
+  $("summary").textContent = open ? `고칠 것이 ${open}건 있습니다` : "고칠 것이 없습니다";
+  const items = [...data.items].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  $("items").replaceChildren(...items.map((item) => make("tr", {},
+    make("td", {}, make("span", { className: "state " + item.state, textContent: data.states[item.state] })),
+    make("td", { textContent: item.title }),
+    make("td", { textContent: item.text }),
+    make("td", {}, item.fix, ...(item.href ? [" ", make("a", { href: item.href, textContent: "바로 가기" })] : [])))));
+  const checked = new Set([...document.querySelectorAll("#manual input:checked")].map((input) => input.value));
+  $("manual").replaceChildren(...data.manual.map((item) => make("label", {},
+    make("input", { type: "checkbox", value: item.id, checked: checked.has(item.id) }), item.text)));
+  $("last").textContent = data.last
+    ? `마지막 기록은 ${data.last}입니다. ${data.days}일이 지나면 종으로 알립니다.`
+    : "아직 남긴 기록이 없습니다.";
+  $("history").replaceChildren(...(data.history.length ? data.history : [["", "", "기록이 없습니다."]])
+    .map((row) => make("tr", {}, ...row.map((cell) => make("td", { textContent: cell })))));
+  $("main").hidden = false;
+}
+
+async function call(body) {
+  const res = await fetch("/api/checkup", body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { cache: "no-store" });
+  if (res.status === 401) return location.assign("/login");
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "서버 응답 " + res.status);
+  render(data);
+}
+
+$("record").addEventListener("click", async () => {
+  try {
+    await call({ manual: [...document.querySelectorAll("#manual input:checked")].map((input) => input.value) });
+    for (const input of document.querySelectorAll("#manual input")) input.checked = false;
+    say("기록했습니다.");
+  } catch (err) {
+    say("기록하지 못했습니다. " + err.message, true);
+  }
+});
+call().catch((err) => {
+  $("main").hidden = false;
+  say("점검 결과를 불러오지 못했습니다. " + err.message, true);
+});
+</script>
+</body>
+</html>

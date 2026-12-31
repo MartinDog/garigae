@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, backup, config, tls
-from .rules import LABELS, clean_words
+from .rules import LABELS, MAX_WORDS, clean_words
 
 MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
@@ -99,8 +99,43 @@ EVENTS = {
     "start": "서버 시작", "stop": "서버 종료",
     "device_add": "확장 설치 키 발급", "device_revoke": "확장 연결 끊기",
     "join_key": "설치 주소 새로 만듦", "report_key": "공용 보고 주소 새로 만듦",
-    "collect": "수집 수준 변경", "address": "서버 주소 변경 확인",
+    "collect": "수집 수준 변경", "address": "서버 주소 변경 확인", "checkup": "보안 점검",
 }
+# 사내 사전. 금칙어를 묶음으로 나누고 묶음마다 받을 PC를 정한다.
+MAX_BOOKS = 20
+MAX_BOOK_NAME = 30
+# 말이 이보다 많은 묶음을 모든 PC에 주면 화면에서 받을 PC를 좁히라고 알린다. 명단을 통째로 넣는 것을 막으려는 것이다.
+BIG_BOOK = 30
+# 업종별 추천. 적지 않은 종류는 가린다. 법률 자문이 아니라 처음 정할 때의 출발점이다.
+PRESETS = [
+    {"id": "office", "name": "일반 사무", "files": "warn", "actions": {},
+     "note": "모든 종류를 가려서 보냅니다. 업무가 끊기지 않습니다."},
+    {"id": "clinic", "name": "병·의원, 약국", "files": "strict",
+     "actions": {"RRN": "block", "PASSPORT": "block", "DRIVER": "block"},
+     "note": "환자의 주민등록번호, 여권번호, 운전면허번호는 보내지 못하게 막습니다. 이름, 연락처, 주소는 가립니다. "
+             "검사하지 못하는 파일(그림, PDF)은 첨부하지 못합니다."},
+    {"id": "tax", "name": "세무·회계·법무", "files": "strict",
+     "actions": {"RRN": "block", "PASSPORT": "block", "DRIVER": "block", "CARD": "block"},
+     "note": "의뢰인의 주민등록번호, 여권번호, 운전면허번호, 카드번호는 막습니다. 계좌번호와 사업자등록번호는 가립니다. "
+             "검사하지 못하는 파일은 첨부하지 못합니다."},
+    {"id": "shop", "name": "쇼핑몰, 고객 상담", "files": "warn",
+     "actions": {"RRN": "block", "CARD": "block"},
+     "note": "고객의 이름, 연락처, 주소는 가려서 보내고 주민등록번호와 카드번호는 막습니다. 파일은 첨부하기 전에 묻습니다."},
+    {"id": "dev", "name": "소프트웨어 개발", "files": "warn",
+     "actions": {"PRIVATE_KEY": "block", "EMAIL": "warn"},
+     "note": "개인키는 막고 나머지 키와 비밀번호는 가립니다. 코드와 로그에 흔한 이메일 주소는 가릴지 묻습니다."},
+]
+# 보안 점검을 이만큼 하지 않으면 종으로 알린다.
+CHECKUP_DAYS = 30
+# 점검할 때 관리자가 직접 확인하는 것. 서버가 알 수 없는 것들이다.
+MANUAL = {
+    "notice": ("고지와 동의", "직원에게 수집하는 내용을 알리고 동의서를 받았습니다."),
+    "lock": ("서버 PC 잠금", "서버 PC에 로그인 비밀번호와 화면 잠금을 걸어 두었습니다."),
+    "address": ("주소 고정", "공유기에서 서버 PC의 주소를 고정해 두었습니다."),
+    "offsite": ("백업 따로 보관", "백업 파일을 서버 PC가 아닌 곳(USB, 다른 PC)에도 둡니다."),
+    "leavers": ("퇴사자 정리", "퇴사한 직원의 PC는 연결을 끊고, 관리 서버의 계정도 지웠습니다."),
+}
+STATES = {"ok": "정상", "note": "참고", "warn": "확인 필요", "bad": "고쳐야 함"}
 # 인증서가 만료되기 며칠 전부터 알릴지.
 CERT_WARN_DAYS = 30
 # 확장의 보고에서 무엇을 남길지. 뒤로 갈수록 많이 남긴다.
@@ -184,6 +219,53 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str, str]], Opt
     return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings, event
 
 
+def clean_books(value: object) -> list:
+    """사내 사전의 묶음들. 이름, 말, 받을 PC의 계정. 받을 PC가 없으면 모든 PC가 받는다."""
+    if not isinstance(value, list):
+        raise ValueError("사내 사전의 형식이 올바르지 않습니다.")
+    books, names = [], set()
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("words", []), list) \
+                or not isinstance(item.get("to", []), list):
+            raise ValueError("사내 사전의 형식이 올바르지 않습니다.")
+        name = _clean(item.get("name", ""), MAX_BOOK_NAME)
+        words = clean_words(item.get("words", []))
+        if not name and not words:
+            continue  # 비워 둔 묶음
+        # 받을 PC가 비면 모든 PC가 받는다. 화면에서 "고른 PC만"을 고르고 아무것도 고르지 않은 것을 그렇게 읽으면 안 된다.
+        if item.get("some") and not any(isinstance(a, str) and a.strip() for a in item.get("to", [])):
+            raise ValueError(f"사내 사전 '{name or '(이름 없음)'}' 묶음을 받을 PC를 고르세요.")
+        if not name:
+            raise ValueError("사내 사전의 묶음마다 이름을 적으세요.")
+        if name in names:
+            raise ValueError(f"사내 사전에 이름이 같은 묶음이 있습니다: {name}")
+        names.add(name)
+        to = [account for account in dict.fromkeys(_clean(account, 100) for account in item.get("to", [])) if account]
+        books.append({"name": name, "words": words, "to": to})
+    if len(books) > MAX_BOOKS:
+        raise ValueError(f"사내 사전의 묶음은 {MAX_BOOKS}개까지 만들 수 있습니다.")
+    return books
+
+
+def words_for(policy: dict, account: str = "", personal: bool = False) -> list:
+    """PC 한 대가 받을 금칙어. 받을 PC를 정한 묶음은 PC별 주소로 설치한 그 계정에만 준다.
+
+    공용 주소에서는 계정 이름을 확장이 알려 주므로 믿지 않는다. 이름만 바꿔 남의 묶음을 받아 갈 수 있기 때문이다.
+    """
+    words: dict = {}
+    for word in policy["words"]:
+        words.setdefault(word.lower(), word)
+    for book in policy.get("books", []):
+        if not book["to"] or (personal and account in book["to"]):
+            for word in book["words"]:
+                words.setdefault(word.lower(), word)
+    return list(words.values())
+
+
+def preset_policy(preset: dict) -> dict:
+    return {"actions": {label: preset["actions"].get(label, "mask") for label in LABELS}, "files": preset["files"]}
+
+
 def clean_policy(data: dict) -> dict:
     """관리 화면이나 저장된 파일의 정책을 확인한다. 적지 않은 종류는 가린다."""
     actions = data.get("actions", {})
@@ -195,8 +277,15 @@ def clean_policy(data: dict) -> dict:
         raise ValueError("첨부 파일을 다루는 방법이 올바르지 않습니다.")
     if any(label not in LABELS or action not in ACTIONS for label, action in actions.items()):
         raise ValueError("모르는 종류나 처리 방법이 있습니다.")
-    return {"actions": {label: actions.get(label, "mask") for label in LABELS},
-            "files": files, "words": clean_words(words)}
+    policy = {"actions": {label: actions.get(label, "mask") for label in LABELS},
+              "files": files, "words": clean_words(words), "books": clean_books(data.get("books", []))}
+    # 확장은 금칙어를 MAX_WORDS개까지만 받는다. 넘으면 뒤의 말이 조용히 빠지므로 저장할 때 막는다.
+    for account in [""] + sorted({account for book in policy["books"] for account in book["to"]}):
+        count = len(words_for(policy, account, personal=True))
+        if count > MAX_WORDS:
+            raise ValueError(f"PC 한 대가 받는 금칙어는 {MAX_WORDS}개까지입니다. "
+                             f"지금은 {account + ' PC' if account else '모든 PC'}에 {count}개가 갑니다.")
+    return policy
 
 
 def month_range(month: str) -> Tuple[datetime, datetime]:
@@ -457,7 +546,7 @@ class Store:
             self.db.execute(
                 "INSERT INTO policy_log VALUES (?, ?, ?)",
                 (int(time.time() if now is None else now), json.dumps(dict(policy["actions"], **{FILE: policy["files"]})),
-                 len(policy["words"])),
+                 len({word.lower() for book in [policy] + policy.get("books", []) for word in book["words"]})),
             )
 
     def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str, str]],
@@ -729,6 +818,22 @@ def policy_changes(before: dict, after: dict) -> str:
     old, new = set(before["words"]), set(after["words"])
     if old != new:
         parts.append(f"금칙어 {len(old)}개 → {len(new)}개 (추가 {len(new - old)}, 삭제 {len(old - new)})")
+    scope = lambda book: f"{len(book['to'])}대" if book["to"] else "모든 PC"  # noqa: E731
+    was = {book["name"]: book for book in before.get("books", [])}
+    now = {book["name"]: book for book in after.get("books", [])}
+    for name in list(was) + [name for name in now if name not in was]:
+        a, b = was.get(name), now.get(name)
+        if a and not b:
+            parts.append(f"사내 사전 '{name}' 삭제")
+        elif b and not a:
+            parts.append(f"사내 사전 '{name}' 추가 (말 {len(b['words'])}개, 받는 PC {scope(b)})")
+        elif a != b:
+            changed = []
+            if set(a["words"]) != set(b["words"]):
+                changed.append(f"말 {len(a['words'])}개 → {len(b['words'])}개")
+            if a["to"] != b["to"]:
+                changed.append(f"받는 PC {scope(a)} → {scope(b)}")
+            parts.append(f"사내 사전 '{name}': " + (", ".join(changed) or "순서"))
     return ", ".join(parts) or "바뀐 것 없음"
 
 
@@ -812,6 +917,13 @@ def control(directory: Path, action: str = "status", timeout: float = 2.0, **ext
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _same_disk(a: Path, b: Path) -> bool:
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
 
 
 def _lan_address() -> str:
@@ -1032,14 +1144,162 @@ class App:
         except ValueError:
             return clean_policy({})  # 손으로 고치다 틀렸으면 안전하게 모두 가린다.
 
+    def policy_for(self, account: str = "", personal: bool = False) -> dict:
+        """확장 하나에 주는 정책. 금칙어는 그 PC가 받을 묶음까지 합친 것이고, 묶음의 이름과 받는 PC는 알려 주지 않는다.
+
+        수집 수준을 함께 알려, 남기지 않을 값은 확장이 보내지도 않게 한다.
+        """
+        policy = self.policy
+        return {"actions": policy["actions"], "files": policy["files"],
+                "words": words_for(policy, account, personal), "collect": self.collect}
+
     @property
     def sent_policy(self) -> dict:
-        """확장에 주는 정책. 수집 수준을 함께 알려, 남기지 않을 값은 확장이 보내지도 않게 한다."""
-        return dict(self.policy, collect=self.collect)
+        """받을 PC를 정하지 않은 것만 담은 정책. 공용 주소로 설치한 확장이 받는다."""
+        return self.policy_for()
 
     @property
     def policy_version(self) -> str:
         return policy_version(self.sent_policy)
+
+    def devices(self) -> List[dict]:
+        """확장 연결 상태. PC마다 받을 금칙어가 다를 수 있어, 그 PC가 쓰고 있어야 할 정책의 번호(expected)를 붙인다."""
+        policy, versions = self.policy, {}
+        rows = self.store.devices()
+        for row in rows:
+            personal = not row["shared"]
+            mine = tuple(i for i, book in enumerate(policy["books"]) if personal and row["name"] in book["to"])
+            if mine not in versions:
+                versions[mine] = policy_version(self.policy_for(row["name"], personal))
+            row["expected"] = versions[mine]
+        return rows
+
+    def checkup(self) -> List[dict]:
+        """보안 점검. 항목마다 상태(STATES), 지금의 모습, 고치는 방법을 돌려준다. warn과 bad가 고칠 것이다."""
+        items: List[dict] = []
+
+        def add(key: str, title: str, state: str, text: str, fix: str = "", href: str = "") -> None:
+            items.append({"id": key, "title": title, "state": state, "text": text, "fix": fix, "href": href})
+
+        # 서버
+        if self.host in LOCAL_HOSTS:
+            add("https", "통신 암호화", "ok", "이 PC 안에서만 보고를 받습니다.")
+        elif self.scheme == "https":
+            add("https", "통신 암호화", "ok", "직원 PC와 주고받는 내용을 HTTPS로 암호화합니다.")
+        else:
+            add("https", "통신 암호화", "bad", "암호화하지 않습니다. 같은 네트워크에서 비밀번호와 내역을 엿볼 수 있습니다.",
+                "서버 PC에서 garigae https on을 실행하고, 직원 PC마다 인증서를 등록합니다.", "/admin#system")
+        left = self.cert_days
+        if left is not None:
+            fix = "서버 PC에서 garigae https on을 다시 실행하고, 직원 PC마다 인증서를 다시 등록합니다."
+            if left < 0:
+                add("cert", "HTTPS 인증서", "bad", "만료되었습니다. 직원 PC의 보고가 도착하지 않습니다.", fix, "/admin#system")
+            elif left <= CERT_WARN_DAYS:
+                add("cert", "HTTPS 인증서", "warn", f"{left}일 뒤에 만료됩니다.", fix, "/admin#system")
+            else:
+                add("cert", "HTTPS 인증서", "ok", f"만료까지 {left}일 남았습니다.")
+        address = self.address
+        if address and address["now"] and address["now"] != address["saved"]:
+            add("address", "서버 PC의 주소", "bad",
+                f"주소가 바뀌었습니다({address['saved']} → {address['now']}). 직원 PC의 확장이 보고하지 못합니다.",
+                "공유기에서 예전 주소로 고정하거나, 시스템 관리에서 새 주소를 쓰기로 하고 확장을 다시 설치합니다.", "/admin#system")
+        elif address:
+            add("address", "서버 PC의 주소", "ok", f"확장에 알려 준 주소({address['saved']})와 같습니다.")
+        made = backup.files(self.backup_folder)
+        if not self.backup_keep:
+            add("backup", "백업", "bad", "백업하지 않습니다. 디스크가 고장 나면 내역과 설정을 모두 잃습니다.",
+                "시스템 관리에서 백업을 켭니다.", "/admin#system")
+        elif self.backup_error:
+            add("backup", "백업", "bad", self.backup_error, "백업 폴더에 쓸 수 있는지 확인합니다.", "/admin#system")
+        elif not made:
+            add("backup", "백업", "note", "아직 만든 백업이 없습니다. 하루 안에 자동으로 만듭니다.")
+        elif _same_disk(self.backup_folder, self.directory):
+            add("backup", "백업", "warn", "백업이 내역과 같은 디스크에 있습니다. 디스크가 고장 나면 함께 잃습니다.",
+                "서버 PC에서 garigae backup --to 폴더 로 다른 디스크나 USB의 폴더를 정합니다.", "/admin#system")
+        else:
+            day = datetime.fromtimestamp(backup.made_at(made[-1])).strftime("%Y-%m-%d")
+            add("backup", "백업", "ok", f"다른 디스크에 날마다 백업합니다. 마지막 백업은 {day}입니다.")
+        if self.store.audit_ok():
+            add("audit", "접속 기록", "ok", "고쳐지거나 빠진 줄이 없습니다.")
+        else:
+            add("audit", "접속 기록", "bad", "중간에 고쳐지거나 빠진 줄이 있습니다. 누군가 기록을 건드렸을 수 있습니다.",
+                "서버 PC에 접근할 수 있는 사람과 최근 백업을 확인합니다.", "/admin#system")
+        if self.keep_days:
+            add("keep", "내역 보관 기간", "ok", f"{self.keep_days}일이 지난 내역은 지웁니다.")
+        else:
+            add("keep", "내역 보관 기간", "warn", "내역을 기한 없이 보관합니다. 필요한 기간만 두는 것이 원칙입니다.",
+                "시스템 관리에서 보관 기간을 정합니다.", "/admin#system")
+        if self.collect == "detail":
+            add("collect", "기록할 내용", "note", "일부를 가린 값까지 기록합니다(상세형). 값이 필요하지 않으면 기본형으로 줄이세요.",
+                href="/admin#system")
+        else:
+            add("collect", "기록할 내용", "ok", f"{COLLECT[self.collect]}입니다. 값은 기록하지 않습니다.")
+
+        # 직원 PC
+        devices = self.devices()
+        current = extension_version()
+        # 현황판의 확장 프로그램 표와 같은 기준이다. 오래 접속하지 않은 PC는 버전과 정책을 따지지 않는다.
+        quiet = lambda d: d["days"] is not None and d["days"] >= QUIET_DAYS  # noqa: E731
+        active = lambda d: d["days"] is not None and not quiet(d)  # noqa: E731
+        outdated = lambda d: active(d) and (not d["version"] or newer(current, d["version"]))  # noqa: E731
+        count = lambda test: sum(1 for d in devices if test(d))  # noqa: E731
+        if not devices:
+            add("devices", "확장을 설치한 PC", "warn", "아직 없습니다.", "현황판의 확장 프로그램에 있는 설치 주소를 직원에게 알립니다.",
+                "/#extension")
+        else:
+            add("devices", "확장을 설치한 PC", "ok", f"{len(devices)}대입니다.")
+            for key, title, n, text, fix in (
+                ("shared", "공용 주소를 쓰는 PC", count(lambda d: d["shared"]),
+                 "{n}대가 공용 주소(모든 PC가 함께 쓰는 주소)로 보고합니다. 한 대씩 연결을 끊을 수 없고, 받을 PC를 정한 사내 사전도 받지 못합니다.",
+                 "그 PC에서 설치 주소를 열어 확장을 다시 설치합니다."),
+                ("outdated", "예전 버전의 확장", count(outdated),
+                 "{n}대의 확장이 서버가 나눠 주는 것보다 예전 버전입니다.", "그 PC에서 설치 주소를 열어 확장을 다시 설치합니다."),
+                ("behind", "정책을 받지 못한 PC", count(lambda d: active(d) and not outdated(d) and d["policy"] != d["expected"]),
+                 "{n}대가 지금의 정책을 아직 받지 못했습니다. AI 서비스를 열면 5분 안에 받습니다.",
+                 "하루가 지나도 그대로면 그 PC의 확장 옵션에서 연결 확인을 누릅니다."),
+                ("quiet", "오래 접속하지 않은 PC", count(quiet),
+                 "{n}대가 " + str(QUIET_DAYS) + "일 넘게 접속하지 않았습니다. 확장이 꺼졌거나 지워졌을 수 있습니다.",
+                 "그 PC의 크롬에서 확장이 켜져 있는지 봅니다. 쓰지 않는 PC는 연결을 끊습니다."),
+            ):
+                if n:
+                    add(key, title, "warn", text.format(n=n), fix, "/#extension")
+                else:
+                    add(key, title, "ok", "없습니다.")
+
+        # 정책
+        policy = self.policy
+        skipped = [NAMES[label] for label in LABELS if policy["actions"][label] == "allow"]
+        if skipped:
+            add("allow", "검사하지 않는 종류", "warn", "찾지 않고 그대로 보내는 종류가 있습니다: " + ", ".join(skipped),
+                "일부러 정한 것이 아니면 정책 관리에서 가리기나 물어보기로 바꿉니다.", "/policy")
+        else:
+            add("allow", "검사하지 않는 종류", "ok", "없습니다. 모든 종류를 찾습니다.")
+        if policy["files"] == "allow":
+            add("files", "첨부 파일", "warn", "묻지 않고 그대로 첨부합니다. 파일 안의 민감정보는 걸러지지 않습니다.",
+                "정책 관리에서 물어보기나 검사한 파일만으로 바꿉니다.", "/policy")
+        else:
+            add("files", "첨부 파일", "ok", f"{FILE_NAMES[policy['files']]}로 정해져 있습니다.")
+        return items
+
+    @property
+    def last_checkup(self) -> Optional[dict]:
+        """마지막으로 남긴 점검 기록. {at, open: {항목: 이름}, manual: [직접 확인한 것]}"""
+        saved = self.settings.get("checkup")
+        if not isinstance(saved, dict) or not isinstance(saved.get("at"), int) or not isinstance(saved.get("open"), dict):
+            return None
+        return saved
+
+    def record_checkup(self, manual: List[str], now: Optional[float] = None) -> str:
+        """지금의 점검 결과를 기록으로 남긴다. 지난 기록에서 문제였다가 이번에 정상이 된 것은 고친 것으로 적는다."""
+        opened = {item["id"]: item["title"] for item in self.checkup() if item["state"] in ("warn", "bad")}
+        last = self.last_checkup
+        fixed = [title for key, title in (last["open"].items() if last else []) if key not in opened]
+        manual = [key for key in MANUAL if key in manual]
+        self.settings["checkup"] = {"at": int(time.time() if now is None else now), "open": opened, "manual": manual}
+        save_settings(self.directory, self.settings)
+        return ((f"고칠 것 {len(opened)}건: " + ", ".join(opened.values())) if opened else "고칠 것 없음") \
+            + (" · 고침: " + ", ".join(fixed) if fixed else "") \
+            + f" · 직접 확인 {len(manual)}/{len(MANUAL)}" + (": " + ", ".join(MANUAL[key][0] for key in manual) if manual else "")
 
     def set_policy(self, policy: dict) -> None:
         self.settings["policy"] = policy
@@ -1128,7 +1388,7 @@ class App:
             return session
 
     def apply_setup(self, user: str, password: str, scope: str, keep_days: int, https: bool = False,
-                    collect: Optional[str] = None) -> bool:
+                    collect: Optional[str] = None, preset: Optional[dict] = None) -> bool:
         """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True.
 
         https면 인증서를 만들어 HTTPS를 켠다. 만들 도구가 없으면 ValueError를 내고 아무것도 바꾸지 않는다.
@@ -1144,6 +1404,9 @@ class App:
         level = collect or self.collect  # 사용자를 넣기 전의 값. 새 서버는 기본형이다.
         self.users[user] = dict(hash_password(password), role="admin")
         self.set_collect(level)
+        if preset:
+            # 업종에 맞춘 처리 방법으로 시작한다. 금칙어와 사내 사전은 그대로 둔다.
+            self.set_policy(dict(self.policy, **preset_policy(preset)))
         self.note_address()
         self.store.keep_days = self.keep_days
         self.store.purge()
@@ -1271,6 +1534,11 @@ class Handler(BaseHTTPRequestHandler):
             if address and address["now"] and address["now"] != address["saved"]:
                 alerts.append({"text": f"이 PC의 주소가 바뀌었습니다({address['saved']} → {address['now']}). "
                                        "직원 PC의 확장 프로그램이 보고하지 못합니다.", "href": "/admin#system"})
+            last = app.last_checkup
+            days = int((time.time() - last["at"]) // 86400) if last else None
+            if days is None or days >= CHECKUP_DAYS:
+                alerts.append({"text": "보안 점검을 아직 하지 않았습니다. 빠진 설정이 없는지 확인하세요." if days is None
+                               else f"보안 점검을 한 지 {days}일이 지났습니다.", "href": "/checkup"})
             left = app.cert_days
             if left is not None and left <= CERT_WARN_DAYS:
                 alerts.append({"text": "HTTPS 인증서가 만료되었습니다. 직원 PC의 보고가 도착하지 않습니다." if left < 0
@@ -1332,7 +1600,7 @@ class Handler(BaseHTTPRequestHandler):
     def _devices(self) -> dict:
         """확장 연결 상태. 관리자에게만 설치 주소를 준다."""
         app = self.app
-        return {"devices": app.store.devices(), "quietDays": QUIET_DAYS, "extensionVersion": extension_version(),
+        return {"devices": app.devices(), "quietDays": QUIET_DAYS, "extensionVersion": extension_version(),
                 "policyVersion": app.policy_version, "joinUrl": app.join_url if self._is_admin() else None}
 
     def _manage_devices(self) -> None:
@@ -1391,7 +1659,8 @@ class Handler(BaseHTTPRequestHandler):
             # 이 PC만 쓰는 키를 내준다. 나중에 이 PC의 연결만 끊을 수 있다.
             try:
                 device = app.store.enroll(account)
-                body = extension_zip(f"{base}/report/{device}", account, dict(app.sent_policy, version=app.policy_version))
+                sent = app.policy_for(account, personal=True)
+                body = extension_zip(f"{base}/report/{device}", account, dict(sent, version=policy_version(sent)))
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             except OSError:
@@ -1441,6 +1710,7 @@ class Handler(BaseHTTPRequestHandler):
                 "keepDays": app.keep_days,
                 "keepDaysFixed": app.fixed_keep_days is not None,
                 "collect": app.collect,
+                "presets": [{"id": p["id"], "name": p["name"], "note": p["note"]} for p in PRESETS],
                 "minPassword": MIN_PASSWORD,
                 "https": app.scheme == "https",
                 "user": next((n for n, u in app.users.items() if u.get("role") == "admin"), "admin"),
@@ -1456,8 +1726,10 @@ class Handler(BaseHTTPRequestHandler):
                 version, applied = query.get("v", [""])[0], query.get("p", [""])[0]
                 app.store.contact(device, account, version if VERSION.match(version) else "",
                                   applied if POLICY_VERSION.match(applied) else "")
+            # 받을 PC를 정한 사전은 PC별 주소로 설치한 확장에만 준다.
+            sent = app.policy_for(account, bool(device) and not device.startswith(SHARED))
             # 확장의 백그라운드가 읽을 수 있게 한다. 주소를 아는 사람만 읽는다.
-            return self._json(200, dict(app.sent_policy, version=app.policy_version), {"Access-Control-Allow-Origin": "*"})
+            return self._json(200, dict(sent, version=policy_version(sent)), {"Access-Control-Allow-Origin": "*"})
         if url.path.startswith("/join/"):
             return self._join(url.path[len("/join/"):], query)
         if url.path == "/login":
@@ -1468,20 +1740,22 @@ class Handler(BaseHTTPRequestHandler):
             if not app.configured:
                 return self._redirect("/setup")
             return self._inside("dashboard.html") if self._signed_in() else self._redirect("/login")
-        if url.path in ("/policy", "/monthly", "/notice", "/admin"):
+        if url.path in ("/policy", "/monthly", "/notice", "/admin", "/checkup"):
             if not self._signed_in():
                 return self._redirect("/login")
-            if url.path == "/policy" and not self._is_admin():
+            if url.path in ("/policy", "/checkup") and not self._is_admin():
                 return self._redirect("/")
             return self._inside(url.path[1:] + ".html")
         if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv",
-                            "/api/admin", "/api/audit", "/audit.csv", "/api/alerts"):
+                            "/api/admin", "/api/audit", "/audit.csv", "/api/alerts", "/api/checkup"):
             return self._send(404, b"not found")
         session = self._session()
         if not session:
             return self._json(401, {"error": "로그인이 필요합니다."})
-        if url.path in ("/api/audit", "/audit.csv") and not self._is_admin():
+        if url.path in ("/api/audit", "/audit.csv", "/api/checkup") and not self._is_admin():
             return self._json(403, {"error": NOT_ADMIN})
+        if url.path == "/api/checkup":
+            return self._json(200, self._checkup())
 
         if url.path == "/api/policy":
             return self._json(200, self._about())
@@ -1496,8 +1770,10 @@ class Handler(BaseHTTPRequestHandler):
                 data = app.store.monthly(query.get("month", [""])[0])
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
+            last = app.last_checkup
             return self._json(200, dict(data, keepDays=app.keep_days, company=app.company, admin=self._is_admin(),
-                                             collect=app.collect))
+                                             collect=app.collect,
+                                             checkup=last and {"day": Store._day(last["at"]), "open": len(last["open"])}))
         days, filters, end = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters, end=end)
@@ -1553,6 +1829,17 @@ class Handler(BaseHTTPRequestHandler):
                 address=app.address,
             )
         return data
+
+    def _checkup(self) -> dict:
+        """보안 점검 화면. 지금의 결과와 지난 기록."""
+        app = self.app
+        last = app.last_checkup
+        return {
+            "items": app.checkup(), "states": STATES, "days": CHECKUP_DAYS,
+            "manual": [{"id": key, "text": text} for key, (_, text) in MANUAL.items()],
+            "last": last and datetime.fromtimestamp(last["at"]).strftime("%Y-%m-%d %H:%M"),
+            "history": [[when, user, detail] for when, user, _, _, detail in app.store.audit({"event": "checkup"}, limit=12)],
+        }
 
     def _https(self) -> dict:
         app = self.app
@@ -1663,7 +1950,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._setup()
         if path == "/api/control":
             return self._control()
-        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/collect", "/api/address"):
+        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/collect", "/api/address",
+                    "/api/checkup"):
             return self._save(path)
         if path in ("/api/users", "/api/password"):
             return self._users(path)
@@ -1698,8 +1986,12 @@ class Handler(BaseHTTPRequestHandler):
         about = dict(policy, labels=LABELS, company=app.company, keepDays=app.keep_days, collect=app.collect,
                      wordCount=len(policy["words"]), admin=self._is_admin(), backupKeep=app.backup_keep)
         if not about["admin"]:
-            about["words"] = []  # 금칙어는 그 자체가 비밀일 수 있다.
-        return about
+            about["words"], about["books"] = [], []  # 금칙어는 그 자체가 비밀일 수 있다.
+            return about
+        # 받을 PC로 고를 수 있는 것은 PC별 주소로 설치한 계정뿐이다.
+        accounts = sorted({d["name"] for d in app.store.devices() if not d["shared"]})
+        presets = [dict(preset_policy(p), id=p["id"], name=p["name"], note=p["note"]) for p in PRESETS]
+        return dict(about, accounts=accounts, presets=presets, maxWords=MAX_WORDS, maxBooks=MAX_BOOKS, bigBook=BIG_BOOK)
 
     def _users(self, path: str) -> None:
         """사용자를 관리하거나 자기 비밀번호를 바꾼다."""
@@ -1769,6 +2061,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._log("collect", f"{COLLECT[before]} → {COLLECT[level]}"
                               + (", 받아 둔 내역에서도 지움" if lowered else ""))
                 return self._json(200, self._admin())
+            elif path == "/api/checkup":
+                manual = data.get("manual", [])
+                if not isinstance(manual, list):
+                    raise ValueError("직접 확인한 것을 다시 고르세요.")
+                self._log("checkup", app.record_checkup(manual))
+                return self._json(200, self._checkup())
             elif path == "/api/backup":
                 result = app.backup(self._session()["user"], ip=self.client_address[0])
                 return self._json(500 if "error" in result else 200, dict(result, backup=self._backups()))
@@ -1857,18 +2155,23 @@ class Handler(BaseHTTPRequestHandler):
         collect = data.get("collect", app.collect)
         if collect not in COLLECT:
             return self._json(400, {"error": "기록할 내용을 다시 고르세요."})
+        # 업종을 고르지 않으면 정책을 건드리지 않는다. 마법사를 다시 돌려도 정해 둔 정책이 남는다.
+        preset = next((p for p in PRESETS if p["id"] == data.get("preset")), None)
+        if data.get("preset") and not preset:
+            return self._json(400, {"error": "업종을 다시 고르세요."})
 
         # 다른 PC의 보고를 받으면 따로 끄지 않는 한 암호화한다.
         https_error = ""
         try:
             restart = app.apply_setup(user, password, scope, keep_days, https=data.get("https") is not False,
-                                      collect=collect)
+                                      collect=collect, preset=preset)
         except ValueError as e:
             https_error = str(e)
-            restart = app.apply_setup(user, password, scope, keep_days, collect=collect)
+            restart = app.apply_setup(user, password, scope, keep_days, collect=collect, preset=preset)
         self._log("setup", f"관리자 {user}, " + ("사내의 다른 PC에서도 받기" if scope == "lan" else "이 PC에서만 받기")
                   + ", " + (f"내역 {app.keep_days}일 보관" if app.keep_days else "내역을 지우지 않음")
-                  + (", HTTPS" if app.scheme == "https" else "") + ", 기록 " + COLLECT[app.collect], user=user)
+                  + (", HTTPS" if app.scheme == "https" else "") + ", 기록 " + COLLECT[app.collect]
+                  + (f", 업종 {preset['name']}" if preset else ""), user=user)
         self._json(200, {"reportUrl": app.report_url, "joinUrl": app.join_url, "scope": scope,
                          "restart": restart, "https": app.scheme == "https", "httpsError": https_error,
                          "dashboardUrl": app.url("/")},

@@ -22,6 +22,15 @@
     background: var(--field); border: 1px solid #c3cddc; border-radius: 6px; resize: vertical;
   }
   .save { display: flex; align-items: center; gap: 14px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .caution { margin: 0 0 12px; padding: 9px 12px; background: #fff7e6; border: 1px solid #f0d9a8; border-radius: 6px; color: #6b4a00; font-size: 13px; }
+  .book { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #d5dce8; border-radius: 8px; }
+  .book input[type="text"] { flex: 1; min-width: 200px; }
+  .book textarea { min-height: 90px; margin: 10px 0 8px; }
+  .book .who { color: var(--ink2); font-size: 13px; }
+  .book .who label, .book .pcs label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .book .pcs { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--main); }
   .error { min-height: 0; }
 </style>
 </head>
@@ -29,6 +38,12 @@
 {{side}}
 <form class="wrap" id="form">
   <p class="sub">직원 PC의 확장이 받아 가서 그대로 따릅니다. 직원은 바꿀 수 없습니다.</p>
+  <section class="card">
+    <h2><label for="preset">업종별 추천</label></h2>
+    <p class="note">업종을 고르면 아래의 처리 방법과 첨부 파일을 그 업종에 맞게 채웁니다. 처음 정할 때의 출발점이고 법률 자문이 아닙니다. 채운 뒤에 고쳐도 되고, <b>저장</b>을 눌러야 적용됩니다.</p>
+    <div class="row"><select id="preset"></select><button type="button" id="fill">이 업종으로 채우기</button></div>
+    <p class="note" id="preset-note"></p>
+  </section>
   <section class="card">
     <h2>종류별 처리 방법</h2>
     <dl>
@@ -51,6 +66,13 @@
     <h2><label for="words">금칙어</label></h2>
     <p class="note">프로젝트 이름, 거래처 이름처럼 밖으로 나가면 안 되는 말을 한 줄에 하나씩 적습니다. 2자에서 50자까지, 200개까지 넣을 수 있습니다. 직원 PC에도 이 목록이 저장되므로, 직원이 알면 안 되는 말은 넣지 마세요.</p>
     <textarea id="words" spellcheck="false"></textarea>
+  </section>
+  <section class="card">
+    <h2>사내 사전</h2>
+    <p class="note">금칙어를 묶음으로 나누고 묶음마다 받을 PC를 정합니다. 프로젝트 이름, 사내 용어, 시스템 이름처럼 그 PC의 직원이 이미 아는 말에 씁니다. PC 한 대가 받는 말은 위의 금칙어와 합쳐 <span id="max-words">200</span>개까지입니다.</p>
+    <p class="caution">사전은 받는 PC에 그대로 저장되어 그 PC를 쓰는 사람이 볼 수 있습니다. 직원 명단이나 거래처 목록을 통째로 넣으면 이 사전이 유출되는 길이 됩니다. 꼭 필요한 말만 넣고 받을 PC를 좁히세요.</p>
+    <div id="books"></div>
+    <div class="row"><button type="button" id="add-book">묶음 추가</button><span class="sub" id="books-note"></span></div>
   </section>
   <div class="save">
     <button type="submit" class="primary">저장</button>
@@ -89,7 +111,81 @@ function render(data) {
   }));
   $("files").value = data.files;
   $("words").value = data.words.join("\n");
+  about = data;
+  $("max-words").textContent = data.maxWords;
+  $("preset").replaceChildren(...data.presets.map((p) => Object.assign(document.createElement("option"), { value: p.id, textContent: p.name })));
+  showPreset();
+  $("books").replaceChildren(...data.books.map(book));
+  $("books-note").textContent = data.accounts.length ? ""
+    : "PC별 주소로 설치한 PC가 아직 없어, 받을 PC는 고를 수 없습니다.";
 }
+
+let about = { presets: [], accounts: [], books: [], bigBook: 30 };
+let serial = 0;
+const preset = () => about.presets.find((p) => p.id === $("preset").value);
+function showPreset() {
+  $("preset-note").textContent = preset() ? preset().note : "";
+}
+$("preset").addEventListener("change", showPreset);
+$("fill").addEventListener("click", () => {
+  const chosen = preset();
+  if (!chosen) return;
+  for (const input of document.querySelectorAll("#kinds input")) input.checked = chosen.actions[input.name] === input.value;
+  $("files").value = chosen.files;
+  say(`'${chosen.name}'에 맞게 채웠습니다. 저장을 눌러야 적용됩니다.`);
+});
+
+const make = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+
+// 사내 사전의 묶음 하나. 받을 PC는 PC별 주소로 설치한 계정에서 고른다.
+function book(data = { name: "", words: [], to: [] }) {
+  const id = (serial += 1);
+  const name = make("input", { type: "text", className: "name", maxLength: 30, placeholder: "묶음 이름 (예: 프로젝트 이름)", value: data.name });
+  name.setAttribute("aria-label", "묶음 이름");
+  const words = make("textarea", { className: "words", spellcheck: false, value: data.words.join("\n") });
+  words.setAttribute("aria-label", "묶음에 넣을 말. 한 줄에 하나");
+  // 지금은 목록에 없는 PC(연결을 끊었거나 아직 설치하지 않음)도 정해 둔 대로 보여 준다.
+  const names = [...new Set([...about.accounts, ...data.to])];
+  const radio = (value, text, checked) => make("label", {},
+    make("input", { type: "radio", name: "who-" + id, value, checked, disabled: value === "some" && !names.length }), text);
+  const pcs = make("div", { className: "pcs", hidden: !data.to.length }, ...names.map((account) => make("label", {},
+    make("input", { type: "checkbox", value: account, checked: data.to.includes(account) }),
+    about.accounts.includes(account) ? account : account + " (지금은 연결 없음)")));
+  const big = make("p", { className: "caution", hidden: true });
+  const box = make("div", { className: "book" },
+    make("div", { className: "row" }, name, make("button", { type: "button", className: "remove", textContent: "묶음 삭제" })),
+    words,
+    make("div", { className: "who row" }, "받을 PC", radio("all", "모든 PC", !data.to.length), radio("some", "고른 PC만", data.to.length > 0)),
+    pcs, big);
+  const check = () => {
+    const some = box.querySelector('input[value="some"]').checked;
+    pcs.hidden = !some;
+    const count = words.value.split("\n").filter((line) => line.trim()).length;
+    big.hidden = some || count <= about.bigBook;
+    big.textContent = `말이 ${count}개입니다. 명단이나 목록이라면 모든 PC에 주지 말고 받을 PC를 고르세요.`;
+  };
+  box.addEventListener("input", check);
+  box.querySelector(".remove").addEventListener("click", () => { box.remove(); say(""); });
+  check();
+  return box;
+}
+$("add-book").addEventListener("click", () => {
+  if ($("books").children.length >= about.maxBooks) return say(`묶음은 ${about.maxBooks}개까지 만들 수 있습니다.`, true);
+  const added = book();
+  $("books").append(added);
+  added.querySelector(".name").focus();
+});
+const books = () => [...$("books").children].map((box) => {
+  const some = box.querySelector('input[value="some"]').checked;
+  return {
+    name: box.querySelector(".name").value, words: box.querySelector(".words").value.split("\n"), some,
+    to: some ? [...box.querySelectorAll(".pcs input:checked")].map((input) => input.value) : [],
+  };
+});
 
 async function call(body) {
   const res = await fetch("/api/policy", body
@@ -106,7 +202,7 @@ $("form").addEventListener("submit", async (e) => {
   const actions = {};
   for (const input of document.querySelectorAll("#kinds input:checked")) actions[input.name] = input.value;
   try {
-    await call({ actions, files: $("files").value, words: $("words").value.split("\n") });
+    await call({ actions, files: $("files").value, words: $("words").value.split("\n"), books: books() });
     say("저장했습니다. 직원 PC에는 보통 10분 안에 적용됩니다.");
   } catch (err) {
     say("저장하지 못했습니다. " + err.message, true);

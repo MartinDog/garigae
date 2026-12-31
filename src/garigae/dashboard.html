@@ -625,7 +625,7 @@ function renderExtension() {
   const waiting = (d) => d.days === null; // 확장을 내려받고 아직 넣지 않았다.
   // 버전을 알려 주지 않는 것은 예전 확장이다.
   const outdated = (d) => !d.version || (data.extensionVersion && older(d.version, data.extensionVersion));
-  const behind = (d) => d.policy !== data.policyVersion;
+  const behind = (d) => d.policy !== (d.expected || data.policyVersion); // 받을 사내 사전이 PC마다 다를 수 있다.
   const state = (d) => waiting(d) ? badge("idle", "설치 전") : isQuiet(d) ? badge("quiet", "확인 필요")
     : outdated(d) ? badge("todo", "업데이트 필요") : behind(d) ? badge("todo", "정책 미반영") : badge("ok", "연결됨");
   const cut = (d) => {
