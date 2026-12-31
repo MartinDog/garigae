@@ -702,6 +702,108 @@ const tests = {
     assert.deepStrictEqual(await afterSend(page, state), ["번호 <PHONE_1>"]);
   },
 
+  async "개인정보가 많거나 이름과 계좌번호가 같은 줄에 있으면 막고 이유를 알린다"(kind) {
+    const base = reportUrl.replace(/\/report$/, "");
+    const policy = { actions: {}, files: "warn", words: [], limit: 3, combos: ["account"], version: "dddddddddddd" };
+    Object.assign(office, { down: false, status: 204, policy });
+    await configure({ account: "kim", reportUrl: `${base}/report/key`, policy: { ...policy, from: `${base}/policy/key` } });
+    const { page, state } = await open(kind);
+    await page.waitForTimeout(300);
+    const clear = async () => {
+      await page.keyboard.press("Control+a");
+      await page.keyboard.press("Backspace");
+    };
+
+    // 2건은 가려서 보낸다. 같은 번호는 한 번만 센다.
+    await page.keyboard.type("010-1111-2222, 010-3333-4444, 010-1111-2222");
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual(await afterSend(page, state), ["<PHONE_1>, <PHONE_2>, <PHONE_1>"]);
+
+    // 3건이면 가리지 않고 막는다. 이유를 알려 준다.
+    reports.length = 0;
+    await page.keyboard.type("010-1111-2222, 010-3333-4444, 010-5555-6666");
+    for (let i = 0; i < 2; i += 1) {
+      await page.keyboard.press("Enter");
+      const s = await state();
+      assert.strictEqual(s.sent.length, 1);
+      assert.strictEqual(s.text, "010-1111-2222, 010-3333-4444, 010-5555-6666", "내용은 고치지 않는다");
+    }
+    assert.match(await toast(page), /회사 정책에 따라 보낼 수 없는 내용입니다\. \(전화번호 3\)\n· 개인정보가 3건 들어 있습니다\. 한 번에 3건 이상은 보낼 수 없습니다\.\n줄인 뒤에 보내세요/);
+    await page.waitForTimeout(300);
+    assert.deepStrictEqual(reports.flatMap((r) => JSON.parse(r).findings.map((f) => f.result)), ["blocked", "blocked", "blocked"]);
+    // 줄이면 보낸다.
+    for (let i = 0; i < 15; i += 1) await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.sent.length === 2, null, { timeout: 4000 });
+    assert.strictEqual((await state()).sent[1], "<PHONE_1>, <PHONE_2>");
+
+    // 붙여넣는 글도 따진다.
+    await page.evaluate(() => document.getElementById("garigae-toast")?.remove());
+    await page.evaluate(() => navigator.clipboard.writeText("가 010-1111-2222\n나 010-3333-4444\n다 010-5555-6666"));
+    await page.keyboard.press("Control+V");
+    await page.waitForTimeout(300);
+    assert.strictEqual((await state()).text, "");
+    assert.match(await toast(page), /개인정보가 3건 들어 있습니다.*\n붙여넣지 않았습니다/);
+
+    // 나눠서 넣어도 보낼 때는 이미 가린 것까지 함께 센다.
+    await page.evaluate(() => navigator.clipboard.writeText("010-1111-2222, 010-3333-4444"));
+    await page.keyboard.press("Control+V");
+    await page.waitForTimeout(400);
+    await page.keyboard.type(" 010-5555-6666");
+    await page.keyboard.press("Enter");
+    const mixed = await state();
+    assert.strictEqual(mixed.sent.length, 2);
+    assert.strictEqual(mixed.text, "<PHONE_1>, <PHONE_2> 010-5555-6666");
+    await clear();
+
+    // 이름과 계좌번호가 같은 줄에 있으면 한 줄이어도 막는다. 다른 줄에 있으면 가려서 보낸다.
+    await page.evaluate(() => document.getElementById("garigae-toast")?.remove());
+    await page.keyboard.type("예금주 이름: 김철수 국민은행 123456-04-123456");
+    await page.keyboard.press("Enter");
+    assert.strictEqual((await state()).sent.length, 2);
+    assert.match(await toast(page), /· 이름과 계좌번호가 같은 줄에 있습니다\. \(1줄\)/);
+    await clear();
+    await page.keyboard.type("국민은행 123456-04-123456");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.sent.length === 3, null, { timeout: 4000 });
+    assert.strictEqual((await state()).sent[2], "국민은행 <ACCOUNT_1>");
+
+    // 파일은 글과 따로 센다. 걸리면 묻지 않고 막는다.
+    if (kind === "textarea") {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), "garigae-limit-"));
+      const many = path.join(folder, "many.csv");
+      const few = path.join(folder, "few.csv");
+      fs.writeFileSync(many, "전화\n010-1111-2222\n010-3333-4444\n010-5555-6666\n");
+      fs.writeFileSync(few, "전화\n010-1111-2222\n010-3333-4444\n");
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Page.enable");
+      await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
+      const attach = async (file) => {
+        const opened = new Promise((resolve) => cdp.once("Page.fileChooserOpened", resolve));
+        await page.click("#file");
+        const { backendNodeId } = await opened;
+        await cdp.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
+        await page.waitForTimeout(500);
+      };
+      const asking = () => page.evaluate(() => Boolean(document.getElementById("garigae-ask")));
+      await page.evaluate(() => document.getElementById("garigae-toast")?.remove());
+      await attach(many);
+      assert.ok(!(await asking()), "묻지 않고 막아야 한다");
+      assert.match(await toast(page), /첨부할 수 없는 파일입니다\.\n· many\.csv: 개인정보가 3건 들어 있습니다/);
+      assert.deepStrictEqual(await page.evaluate(() => window.got), []);
+      await attach(few);
+      assert.ok(await asking(), "적으면 전처럼 묻는다");
+      await page.keyboard.press("Escape");
+      await cdp.send("Page.setInterceptFileChooserDialog", { enabled: false });
+      await cdp.detach();
+    }
+
+    office.policy = { actions: {}, files: "warn", words: [], version: "aaaaaaaaaaaa" };
+    await worker.evaluate(() => chrome.storage.local.remove(["policy", "outbox"]));
+    await configure({ actions: {}, account: "", reportUrl: "" });
+    reports.length = 0;
+  },
+
   async "금칙어가 다른 종류와 겹쳐도 막는다"(kind) {
     await configure({ words: ["gaon"], actions: { WORD: "block", EMAIL: "warn" } });
     const { page, state } = await open(kind);

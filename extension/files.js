@@ -4,7 +4,7 @@
 (() => {
   "use strict";
   const ui = globalThis.garigaeUi;
-  const { action, reporting, report, masker, actionOf, summary } = globalThis.garigaeFiles;
+  const { action, reporting, report, masker, actionOf, summary, ruled, company } = globalThis.garigaeFiles;
   const { read, write } = globalThis.garigaeInspect;
   const EDITOR = 'textarea, [contenteditable]:not([contenteditable="false"])';
   const held = new WeakSet(); // 파일을 비운 입력칸. 뒤따르는 change도 사이트에 보이지 않게 한다.
@@ -46,7 +46,13 @@
     const all = dirty.flatMap((c) => [...c.named, ...c.found]);
     const banned = all.filter((f) => actionOf(f) === "block");
     if (banned.length) {
-      return refuse(files, `회사 정책에 따라 보낼 수 없는 내용이 파일이나 파일 이름에 들어 있습니다. (${summary(banned)})\n지운 뒤에 첨부하세요.`);
+      const kinds = [...new Set(banned.map((f) => globalThis.garigae.NAMES[f.label]))].join(", ");
+      return refuse(files, `${company() ? "회사 정책" : "설정"}에 따라 보낼 수 없는 내용이 파일이나 파일 이름에 들어 있습니다. (${summary(banned)})\n· ${kinds}: "막기"로 정해져 있습니다.\n지운 뒤에 첨부하세요.`);
+    }
+    // 건수 정책과 조합 정책은 파일마다 따로 따진다. 글과 합쳐서 세지 않는다.
+    const over = checked.map((c) => ({ name: c.file.name, reasons: c.content ? ruled(c.content.text) : [] })).filter((c) => c.reasons.length);
+    if (over.length) {
+      return refuse(files, `회사 정책에 따라 첨부할 수 없는 파일입니다.\n${over.slice(0, 3).map((c) => `· ${c.name}: ${c.reasons.join(" ")}`).join("\n")}\n줄인 뒤에 첨부하세요.`);
     }
     // 글에서 묻지 않고 가리는 종류는 파일에서도 그대로 보낼 수 없다.
     const forced = all.some((f) => actionOf(f) === "mask");

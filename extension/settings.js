@@ -6,8 +6,10 @@
 //   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정, 보고 주소, 내려받을 때의 정책. deployed에 넣어 둔다)
 (function (root) {
   "use strict";
-  const { LABELS } = root.garigae;
+  const { LABELS, COMBOS } = root.garigae;
   const KEYS = ["actions", "expose", "files", "words", "account", "reportUrl"];
+  // 관리자만 정하는 것. 한 번에 보내는 개인정보의 수와, 이름과 같은 줄에 있으면 막을 조합.
+  const RULE_KEYS = ["limit", "combos"];
   // 가려서 보냄, 물어봄, 막음, 그대로 보냄
   const ACTIONS = ["mask", "warn", "block", "allow"];
   // 첨부 파일. 검사하고 물어봄, 검사하지 못하는 파일은 막음, 모두 막음, 그대로 둠
@@ -52,11 +54,15 @@
     return [...words.values()].slice(0, 200);
   }
 
+  // 서버의 clean_policy와 같은 범위. 모르는 값이면 쓰지 않는다.
+  const toLimit = (value) => (Number.isInteger(value) && value >= 2 && value <= 1000 ? value : 0);
+  const toCombos = (value) => Object.keys(COMBOS).filter((name) => Array.isArray(value) && value.includes(name));
+
   async function load() {
     const { deployed, policy, ...local } = await chrome.storage.local.get([...KEYS, "deployed", "policy"]);
     let managed = {};
     try {
-      managed = await chrome.storage.managed.get(KEYS);
+      managed = await chrome.storage.managed.get([...KEYS, ...RULE_KEYS]);
     } catch (e) {
       // 정책이 없는 브라우저.
     }
@@ -74,10 +80,14 @@
     const ruled = toActions(managed) || toActions(server);
     const ruledFiles = toFiles(managed) || toFiles(server);
     const companyWords = toWords(managed.words || server.words);
+    // 브라우저 정책에 하나라도 적었으면 서버 정책의 것은 쓰지 않는다.
+    const rules = RULE_KEYS.some((key) => key in managed) ? managed : server;
     return {
       actions: ruled || toActions(local) || toActions({ expose: [] }),
       files: ruledFiles || toFiles(local) || "warn",
       words: toWords([...companyWords, ...toWords(local.words)]),
+      limit: toLimit(rules.limit),
+      combos: toCombos(rules.combos),
       ownWords: toWords(local.words),
       companyWords: companyWords.length,
       account: text("account"),

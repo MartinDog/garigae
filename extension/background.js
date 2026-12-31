@@ -55,8 +55,8 @@ async function refreshPolicy() {
   }
   if (!response.ok) return note(from, response.status === 404 ? "refused" : "error");
   await note(from, "ok");
-  const { actions, files, words, version, collect } = await response.json();
-  await chrome.storage.local.set({ policy: { from, actions, files, words, version, collect } });
+  const { actions, files, words, version, collect, limit, combos } = await response.json();
+  await chrome.storage.local.set({ policy: { from, actions, files, words, version, collect, limit, combos } });
   // 정책이 바뀌었으면 새 정책을 쓰기 시작했다고 알린다.
   if (typeof version === "string" && version !== policyVersion) await ask(version);
 }

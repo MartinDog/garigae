@@ -2,7 +2,7 @@
 // 사이트마다 다른 화면 구조에 기대지 않도록 붙여넣기, Enter, 버튼 클릭, 폼 제출을 문서 전체에서 가로챈다.
 (() => {
   "use strict";
-  const { Masker, NAMES, hint } = globalThis.garigae;
+  const { Masker, NAMES, PERSONAL, hint, why } = globalThis.garigae;
   const ui = globalThis.garigaeUi;
 
   const EDITOR = 'textarea, [contenteditable]:not([contenteditable="false"])';
@@ -15,6 +15,9 @@
   let actions = {}; // 종류마다 할 일. 설정을 읽기 전에는 모든 종류를 가린다.
   let files = "warn";
   let words = [];
+  let limit = 0; // 한 번에 보내는 개인정보가 이 수 이상이면 막는다. 0이면 쓰지 않는다.
+  let combos = []; // 이름과 같은 줄에 있으면 막을 조합
+  let company = false; // 종류별 처리 방법을 관리자가 정했는지. 막은 이유를 말할 때 쓴다.
   let reporting = false; // 보고 주소가 있는지
   let busy = false; // 가리는 중에는 전송을 막는다.
   let sending = false; // 우리가 전송을 다시 일으킨 직후. 급하게 또 누른 전송을 막아 두 번 보내지 않게 한다.
@@ -28,13 +31,24 @@
   // 겹쳐서 찾은 것은 엄하게 다루는 쪽을 남긴다.
   const rank = (label) => STRICT[actions[label] || "mask"] ?? 1;
   const idOf = (f) => `${f.label}\u0000${f.key}`;
-  const BLOCKED = (findings) => `회사 정책에 따라 보낼 수 없는 내용입니다. (${summary(findings)})`;
+  // 막은 이유를 함께 보여 준다. reasons는 건수 정책과 조합 정책에 걸린 이유.
+  const BLOCKED = (findings, reasons = []) => {
+    const kinds = [...new Set(findings.filter((f) => actionOf(f) === "block").map((f) => NAMES[f.label]))];
+    return [
+      `${company || reasons.length ? "회사 정책" : "설정"}에 따라 보낼 수 없는 내용입니다.${findings.length ? ` (${summary(findings)})` : ""}`,
+      ...(kinds.length ? [`· ${kinds.join(", ")}: "막기"로 정해져 있습니다.`] : []),
+      ...reasons.map((reason) => `· ${reason}`),
+    ].join("\n");
+  };
 
   const refresh = () =>
     globalThis.garigaeSettings.load().then((s) => {
       actions = s.actions;
       files = s.files;
       words = s.words;
+      limit = s.limit;
+      combos = s.combos;
+      company = s.managed.includes("actions");
       reporting = Boolean(s.reportUrl);
     });
   refresh();
@@ -89,6 +103,10 @@
   // 처리해야 할 것. 사용자가 가리지 않기로 한 값은 뺀다.
   const pending = (text) =>
     masker().find(text).filter((f) => !(actionOf(f) === "warn" && approved.has(idOf(f))));
+
+  // 건수 정책과 조합 정책에 걸린 이유. 가리기 전의 글로 판단하고, 이미 가린 표시도 함께 센다.
+  const ruled = (text) => (limit || combos.length ? why(text, masker().find(text), { limit, combos }) : []);
+  const personal = (text) => masker().find(text).filter((f) => PERSONAL.includes(f.label));
 
   const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -277,15 +295,21 @@
     }
     const left = (action) => targets.flatMap((el) => pending(read(el).text)).filter((f) => actionOf(f) === action);
 
-    await maskAll((f) => actionOf(f) === "mask");
-    const blocked = left("block");
-    const warned = blocked.length || verb === PASTED ? [] : left("warn");
-    if (blocked.length) {
+    // 붙여넣은 글은 붙여넣을 때 이미 따졌다. 입력창 전체는 보낼 때 따진다.
+    const reasons = verb === PASTED ? [] : [...new Set(targets.flatMap((el) => ruled(read(el).text)))];
+    // 건수나 조합에 걸렸으면 가리지 않고 막는다. 명단을 하나씩 가리느라 기다리게 하지 않는다.
+    if (!reasons.length) await maskAll((f) => actionOf(f) === "mask");
+    const banned = left("block");
+    const blocked = reasons.length
+      ? [...targets.flatMap((el) => personal(read(el).text)), ...banned.filter((f) => !PERSONAL.includes(f.label))] : banned;
+    const warned = blocked.length || reasons.length || verb === PASTED ? [] : left("warn");
+    if (blocked.length || reasons.length) {
       reportBlocked(blocked);
     } else if (warned.length && !failed) {
       const choice = await ui.ask(
         "민감정보가 들어 있습니다",
         [`${summary(warned)}: ${[...new Set(warned.map((f) => hint(f.label, f.value)))].slice(0, 5).join(", ")}`,
+          `${company ? "회사 정책" : "설정"}에서 "물어보기"로 정한 종류입니다.`,
           "가리고 보내는 것을 권합니다. 고른 뒤에 다시 보내세요."],
         [["mask", "가리기"], ["keep", "가리지 않기"], [null, "취소"]]
       );
@@ -298,7 +322,7 @@
     }
     report(done, "masked");
 
-    const resolved = done.length && !failed && !blocked.length && !warned.length;
+    const resolved = done.length && !failed && !blocked.length && !reasons.length && !warned.length;
     const outcome = resend && resolved ? await resend() : null;
     if (outcome) verb = OUTCOME[outcome];
     const masked = done.length ? `민감정보 ${done.length}개(${summary(done)})를 ${verb}` : "";
@@ -307,8 +331,8 @@
         "garigae: 민감정보를 자동으로 가리지 못했습니다.\n직접 지운 뒤 보내세요. 지우기 전에는 전송을 막습니다.",
         true
       );
-    } else if (blocked.length) {
-      ui.toast(`garigae: ${BLOCKED(blocked)}\n지운 뒤에 보내세요.`, true);
+    } else if (blocked.length || reasons.length) {
+      ui.toast(`garigae: ${BLOCKED(blocked, reasons)}\n${reasons.length ? "줄인" : "지운"} 뒤에 보내세요.`, true);
     } else if (masked) {
       ui.toast(`garigae: ${masked}`);
     }
@@ -353,7 +377,7 @@
       busy = false;
       if (location.href !== at || !(button || origin).isConnected || targets.some((el) => !el.isConnected)) return null;
       if (edits !== edited || composing || targets.some((el, i) => read(el).text !== texts[i])) return "changed";
-      if ([...new Set([...targets, ...editors()])].some((el) => pending(read(el).text).length)) return null;
+      if ([...new Set([...targets, ...editors()])].some((el) => pending(read(el).text).length || ruled(read(el).text).length)) return null;
       if (type === "submit") origin.requestSubmit(submitter);
       else if (button) button.click();
       else {
@@ -381,7 +405,7 @@
     if (ui.owns(event)) return;
     if (busy || sending) return stop(event);
     const all = editors(event);
-    const targets = all.filter((el) => pending(read(el).text).length > 0);
+    const targets = all.filter((el) => pending(read(el).text).length > 0 || ruled(read(el).text).length > 0);
     if (!targets.length) {
       if (all.some((el) => read(el).text.trim())) sentAt = Date.now();
       return;
@@ -400,11 +424,12 @@
     const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
     if (!el || !text) return;
     const found = masker().find(text);
-    const blocked = found.filter((f) => actionOf(f) === "block");
-    if (blocked.length) {
+    const reasons = ruled(text);
+    const blocked = found.filter((f) => actionOf(f) === "block" || (reasons.length && PERSONAL.includes(f.label)));
+    if (blocked.length || reasons.length) {
       stop(event);
       reportBlocked(blocked);
-      return ui.toast(`garigae: ${BLOCKED(blocked)}\n붙여넣지 않았습니다.`, true);
+      return ui.toast(`garigae: ${BLOCKED(blocked, reasons)}\n붙여넣지 않았습니다.`, true);
     }
     const wants = (f) => actionOf(f) === "mask";
     const done = found.filter(wants);
@@ -456,7 +481,8 @@
       }
       // 한글 조합 중의 Enter는 글자를 확정할 뿐 전송이 아니다. 대부분의 사이트는 무시하지만, 그대로 보내는 사이트에서
       // 가리지 않은 글이 나가지 않게 한다. 조합 중에는 입력창을 고칠 수 없으므로 사이트가 이 Enter를 보지 못하게만 한다.
-      if (enter && !ui.owns(event) && (busy || sending || editors(event).some((el) => pending(read(el).text).length))) {
+      if (enter && !ui.owns(event)
+        && (busy || sending || editors(event).some((el) => pending(read(el).text).length || ruled(read(el).text).length))) {
         stop(event);
       }
     },
@@ -477,6 +503,8 @@
     masker,
     actionOf,
     summary,
+    ruled,
+    company: () => company,
     // 처리 결과마다 파일의 수만 보고한다. masked(가려서 첨부), kept(원본 첨부), unread(검사하지 못한 파일 첨부), blocked(막음)
     report: (counts) =>
       send(Object.entries(counts).filter(([, n]) => n).map(([result, n]) => ({ category: "FILE", value: `파일 ${n}개`, result }))),
