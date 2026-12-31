@@ -371,7 +371,7 @@
     masker,
     actionOf,
     summary,
-    // result: kept(붙임), blocked(막음)
+    // result: kept(첨부), blocked(막음)
     report: (count, result) => send([{ category: "FILE", value: `파일 ${count}개`, result }]),
   };
   globalThis.garigaeRestore.start(masker, () => busy);

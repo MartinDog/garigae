@@ -57,9 +57,9 @@ FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
 RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
-# 첨부 파일을 붙이거나 막은 보고의 종류. 찾은 민감정보가 아니므로 건수에 섞지 않고 따로 센다.
+# 파일을 첨부하거나 막은 보고의 종류. 찾은 민감정보가 아니므로 건수에 섞지 않고 따로 센다.
 FILE = "FILE"
-FILE_RESULTS = {"kept": "붙임", "blocked": "막음"}
+FILE_RESULTS = {"kept": "첨부", "blocked": "막음"}
 # 관리 화면에 로그인하는 사람의 역할. viewer는 현황과 보고서만 본다.
 ROLES = {"admin": "관리자", "viewer": "열람자"}
 USER_NAME = re.compile(r"[0-9A-Za-z가-힣._-]{1,30}\Z")

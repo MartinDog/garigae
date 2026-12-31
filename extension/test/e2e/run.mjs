@@ -286,16 +286,16 @@ const tests = {
       await add();
       assert.deepStrictEqual(await got(), [], `${name}: 묻기 전에 넘기지 않는다`);
       assert.ok(await asking(), `${name}: 묻는다`);
-      await page.keyboard.press("Enter"); // 첫 단추: 붙이지 않기
-      assert.deepStrictEqual(await got(), [], `${name}: 붙이지 않기`);
+      await page.keyboard.press("Enter"); // 첫 단추: 첨부하지 않기
+      assert.deepStrictEqual(await got(), [], `${name}: 첨부하지 않기`);
       assert.ok(!(await asking()));
       await add();
       await page.waitForTimeout(200);
       await page.keyboard.press("Tab");
       await page.keyboard.press("Enter");
-      assert.deepStrictEqual(await got(), [name], `${name}: 붙이기`);
+      assert.deepStrictEqual(await got(), [name], `${name}: 첨부하기`);
     }
-    // 붙이지 않은 것은 보고하지 않고, 붙인 것은 파일 수만 보고한다.
+    // 첨부하지 않은 것은 보고하지 않고, 첨부한 것은 파일 수만 보고한다.
     const sent = () => reports.splice(0).flatMap((r) => JSON.parse(r).findings);
     assert.ok(!reports.join().includes("list"), "파일 이름을 보내지 않는다");
     assert.deepStrictEqual(sent(), Array(4).fill({ category: "FILE", value: "파일 1개", result: "kept" }));
@@ -363,7 +363,7 @@ const tests = {
 
     await attach("members.xlsx", "make.py");
     assert.deepStrictEqual(await got(), []);
-    await page.keyboard.press("Enter"); // 첫 단추: 가려서 붙이기
+    await page.keyboard.press("Enter"); // 첫 단추: 가려서 첨부하기
     assert.deepStrictEqual(await got(), ["input:members.csv", "input:make.py"]);
     const full = await page.evaluate(() => window.full);
     assert.ok(full.includes("<NAME_1>,<PHONE_2>,<ADDRESS_1>"), full);
@@ -371,11 +371,11 @@ const tests = {
 
     await attach("letter.docx");
     await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter"); // 붙이지 않기
+    await page.keyboard.press("Enter"); // 첨부하지 않기
     assert.deepStrictEqual(await got(), []);
     await attach("letter.docx");
     await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Enter"); // 그대로 붙이기
+    await page.keyboard.press("Enter"); // 그대로 첨부하기
     assert.deepStrictEqual(await got(), ["input:letter.docx"]);
 
     // 막기로 정한 종류가 들어 있으면 묻지 않고 막는다.

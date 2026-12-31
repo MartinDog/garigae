@@ -187,7 +187,7 @@
         <section class="card">
           <div class="h"><h2>첨부 파일</h2></div>
           <div class="scroll" id="files"></div>
-          <p class="note">붙이거나 막은 횟수입니다. 파일의 이름과 내용은 받지 않으며, 위의 건수에 넣지 않습니다.</p>
+          <p class="note">첨부하거나 막은 횟수입니다. 파일의 이름과 내용은 받지 않으며, 위의 건수에 넣지 않습니다.</p>
         </section>
       </div>
       <p class="note" id="updated"></p>
@@ -222,7 +222,7 @@
 // 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
 const NAMES = {{names}};
 const RESULTS = { masked: "가림", kept: "그대로 둠", blocked: "막음" };
-const FILE_RESULTS = { kept: "붙임", blocked: "막음" };
+const FILE_RESULTS = { kept: "첨부", blocked: "막음" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
 // 도넛의 묶음. 어디에도 없는 종류와 금칙어는 "금칙어·기타"로 센다.
@@ -565,9 +565,9 @@ function renderRecords() {
 }
 
 function renderFiles() {
-  if (!data.files.length) return $("files").replaceChildren(el("p", { className: "empty" }, "이 기간에 붙이거나 막은 파일이 없습니다."));
+  if (!data.files.length) return $("files").replaceChildren(el("p", { className: "empty" }, "이 기간에 첨부하거나 막은 파일이 없습니다."));
   const sum = (key) => data.files.reduce((n, row) => n + row[key], 0);
-  $("files").replaceChildren(table([["계정"], ["붙임", 1], ["막음", 1]],
+  $("files").replaceChildren(table([["계정"], ["첨부", 1], ["막음", 1]],
     [["모두", fmt(sum("kept")) + "번", fmt(sum("blocked")) + "번"],
       ...data.files.map((row) => [label("account", row.name), fmt(row.kept) + "번", fmt(row.blocked) + "번"])]));
 }

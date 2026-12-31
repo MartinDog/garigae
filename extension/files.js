@@ -1,5 +1,5 @@
 // 사이트가 첨부 파일을 받기 전에 붙들어 두고, 읽을 수 있는 파일은 내용을 검사해 정책대로 묻거나 막는다.
-// 보고 주소가 있으면 붙이거나 막은 사실과 파일 수만 보고한다. 이름과 내용, 찾은 것은 보내지 않는다.
+// 보고 주소가 있으면 첨부하거나 막은 사실과 파일 수만 보고한다. 이름과 내용, 찾은 것은 보내지 않는다.
 (() => {
   "use strict";
   const ui = globalThis.garigaeUi;
@@ -29,10 +29,10 @@
     return null;
   };
 
-  // 붙일 파일을 돌려준다. 가려서 붙이기를 고르면 가린 파일로 바뀐다. 붙이지 않으면 null.
+  // 첨부할 파일을 돌려준다. 가려서 첨부하기를 고르면 가린 파일로 바뀐다. 첨부하지 않으면 null.
   async function allowed(files) {
     if (action() === "block") {
-      return refuse(files, "회사 정책에 따라 파일을 붙일 수 없습니다.\n필요한 내용은 글로 옮겨 적으세요. 글은 민감정보를 가려서 보냅니다.");
+      return refuse(files, "회사 정책에 따라 파일을 첨부할 수 없습니다.\n필요한 내용은 글로 옮겨 적으세요. 글은 민감정보를 가려서 보냅니다.");
     }
     const m = masker();
     const checked = [];
@@ -43,7 +43,7 @@
     const dirty = checked.filter((c) => c.found.length);
     const banned = dirty.flatMap((c) => c.found).filter((f) => actionOf(f) === "block");
     if (banned.length) {
-      return refuse(files, `회사 정책에 따라 보낼 수 없는 내용이 파일에 들어 있습니다. (${summary(banned)})\n지운 뒤에 붙이세요.`);
+      return refuse(files, `회사 정책에 따라 보낼 수 없는 내용이 파일에 들어 있습니다. (${summary(banned)})\n지운 뒤에 첨부하세요.`);
     }
     const unread = checked.filter((c) => !c.content).map((c) => c.file.name);
     const clean = checked.filter((c) => c.content && !c.found.length).map((c) => c.file.name);
@@ -56,19 +56,19 @@
         ...(clean.length ? [`${short(clean)}: 검사해서 찾은 것이 없습니다. 회사 기밀은 직접 확인하세요.`] : []),
         ...(unread.length ? [`${short(unread)}: 내용을 검사하지 못했습니다. 개인정보나 회사 기밀이 없는지 직접 확인하세요.`] : []),
         ...(checked.some((c) => c.content && c.content.pictures) ? ["문서 안에 든 그림은 검사하지 못했습니다."] : []),
-        ...(converted ? ["가려서 붙이면 글자만 남습니다. 엑셀은 CSV, 문서는 TXT 파일이 됩니다."] : []),
-        ...(reporting() ? ["붙이면 그 사실과 파일 수를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : []),
+        ...(converted ? ["가려서 첨부하면 글자만 남습니다. 엑셀은 CSV, 문서는 TXT 파일이 됩니다."] : []),
+        ...(reporting() ? ["첨부하면 그 사실과 파일 수를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : []),
       ],
       dirty.length
         ? unread.length
-          ? [[null, "붙이지 않기"], ["mask", "찾은 것만 가려서 붙이기"], ["attach", "그대로 붙이기"]]
-          : [["mask", "가려서 붙이기"], [null, "붙이지 않기"], ["attach", "그대로 붙이기"]]
-        : [[null, "붙이지 않기"], ["attach", "확인했음, 붙이기"]]
+          ? [[null, "첨부하지 않기"], ["mask", "찾은 것만 가려서 첨부하기"], ["attach", "그대로 첨부하기"]]
+          : [["mask", "가려서 첨부하기"], [null, "첨부하지 않기"], ["attach", "그대로 첨부하기"]]
+        : [[null, "첨부하지 않기"], ["attach", "확인했음, 첨부하기"]]
     );
     if (!choice) return null;
     report(files.length, "kept");
     if (choice === "attach") return files;
-    ui.toast(`garigae: 파일에서 민감정보 ${dirty.reduce((n, c) => n + c.found.length, 0)}개를 가려서 붙였습니다.`);
+    ui.toast(`garigae: 파일에서 민감정보 ${dirty.reduce((n, c) => n + c.found.length, 0)}개를 가려서 첨부했습니다.`);
     return checked.map((c) => (c.found.length ? write(c.file, c.content, m.mask(c.content.text)) : c.file));
   }
 
@@ -124,7 +124,7 @@
     const { clientX, clientY, screenX, screenY } = event;
     stop(event);
     const chosen = await allowed(files);
-    // 붙이지 않을 때도 빈 것을 놓아, 사이트가 띄운 "여기에 놓으세요" 화면이 닫히게 한다.
+    // 첨부하지 않을 때도 빈 것을 놓아, 사이트가 띄운 "여기에 놓으세요" 화면이 닫히게 한다.
     target.dispatchEvent(new DragEvent("drop", {
       dataTransfer: bundle(chosen || []), clientX, clientY, screenX, screenY,
       bubbles: true, cancelable: true, composed: true,

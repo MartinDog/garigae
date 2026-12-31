@@ -689,7 +689,7 @@ class Files(Http):
         d = self.data("?days=7&account=lee&category=PHONE")
         self.assertEqual(([f["name"] for f in d["files"]], d["recent"], d["rows"]), (["lee"], [], 0))
         text = self.request("/export.csv?days=7")[2].decode("utf-8-sig")
-        self.assertEqual((text.count("붙임"), text.count("파일 2개")), (3, 4))
+        self.assertEqual((sum("첨부" in line.split(",") for line in text.splitlines()), text.count("파일 2개")), (3, 4))
         m = json.loads(self.request("/api/monthly?month=" + datetime.now().strftime("%Y-%m"))[2])
         self.assertEqual(m["fileCounts"], {"kept": 3, "blocked": 1})
         self.assertEqual((sum(m["totals"].values()), sum(s["count"] for s in m["sites"])), (2, 2))
