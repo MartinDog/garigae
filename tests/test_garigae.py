@@ -16,7 +16,7 @@ os.environ["GARIGAE_CONFIG"] = os.path.join(tempfile.mkdtemp(), "config.json")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from garigae import Masker, cli, clipboard, config, find, hook  # noqa: E402
+from garigae import Masker, cli, clipboard, config, find, hook, judge  # noqa: E402
 
 PEM = "-----BEGIN RSA PRIVATE" + " KEY-----\nMIIabc\n-----END RSA PRIVATE" + " KEY-----"
 TOKENS = {
@@ -69,6 +69,12 @@ class Detect(unittest.TestCase):
         for text in self.cases["keep"]:
             with self.subTest(text):
                 self.assertEqual(mask(fill(text)), fill(text))
+
+    def test_counts_and_combinations(self):
+        for text, count, combos in self.cases["judge"]:
+            with self.subTest(text):
+                text = fill(text)
+                self.assertEqual(judge(text, find(text)), (count, combos))
 
     def test_words(self):
         for words, text, expected in self.cases["words"]:

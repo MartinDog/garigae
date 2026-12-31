@@ -545,7 +545,85 @@
     }
   }
 
-  const api = { LABELS, NAMES, find, Masker, hint };
+  // 건수 정책이 세는 개인정보. 키와 비밀번호, 사업자등록번호, 금칙어는 사람의 정보가 아니어서 세지 않는다.
+  const PERSONAL = ["EMAIL", "RRN", "PASSPORT", "CARD", "ACCOUNT", "DRIVER", "PHONE", "NAME", "ADDRESS"];
+  // 조합 정책. 이름이 이 종류와 같은 줄(표의 같은 행)에 있으면 걸린다.
+  const COMBOS = { contact: ["PHONE", "EMAIL"], account: ["ACCOUNT"], id: ["RRN", "PASSPORT", "DRIVER"] };
+  const COMBO_NAMES = {
+    contact: "이름과 연락처(전화번호, 이메일)",
+    account: "이름과 계좌번호",
+    id: "이름과 주민등록번호·여권번호·운전면허번호",
+  };
+
+  // 건수 정책과 조합 정책이 보는 것. 서로 다른 개인정보의 수(count)와 조합마다 걸린 줄의 수(combos)를 돌려준다.
+  // 한 건은 서로 다른 값 하나다. 같은 전화번호가 100번 나와도 1건이다.
+  // 이미 가린 표시(<PHONE_1>)도 값 하나로 센다. 여러 번에 나눠 붙여넣어도 보낼 때는 함께 세려는 것이다.
+  // 조합은 이름과 상대 종류가 같은 줄에 있을 때만 본다. 걸리지 않은 조합은 돌려주지 않는다.
+  function judge(text, findings) {
+    const items = findings.filter((f) => PERSONAL.includes(f.label)).map((f) => [f.label, f.key, f.start]);
+    for (const m of text.matchAll(new RegExp(PLACEHOLDER, "g"))) {
+      const label = m[0].slice(1, m[0].lastIndexOf("_"));
+      if (PERSONAL.includes(label)) items.push([label, m[0], m.index]);
+    }
+    items.sort((a, b) => a[2] - b[2]);
+    const lines = [];
+    let line = new Set();
+    let from = 0;
+    for (const [label, , start] of items) {
+      if (text.slice(from, start).includes("\n")) lines.push((line = new Set()));
+      else if (!lines.length) lines.push(line);
+      line.add(label);
+      from = start;
+    }
+    const combos = {};
+    for (const [name, partners] of Object.entries(COMBOS)) {
+      const n = lines.filter((labels) => labels.has("NAME") && partners.some((label) => labels.has(label))).length;
+      if (n) combos[name] = n;
+    }
+    return { count: new Set(items.map(([label, key]) => `${label}\u0000${key}`)).size, combos };
+  }
+
+  // 건수 정책(limit)과 조합 정책(combos)에 걸린 이유를 문장으로 돌려준다. 걸리지 않았으면 빈 배열.
+  function why(text, findings, { limit = 0, combos = [] } = {}) {
+    if (!limit && !combos.length) return [];
+    const judged = judge(text, findings);
+    return [
+      ...(limit && judged.count >= limit
+        ? [`개인정보가 ${judged.count}건 들어 있습니다. 한 번에 ${limit}건 이상은 보낼 수 없습니다.`] : []),
+      ...combos.filter((name) => judged.combos[name])
+        .map((name) => `${COMBO_NAMES[name]}가 같은 줄에 있습니다. (${judged.combos[name]}줄)`),
+    ];
+  }
+
+  // 정책 하나로 글 하나가 어떻게 처리되는지. 관리 화면의 "시험해 보기"가 쓴다. 확장이 보낼 때 하는 판단과 같다.
+  // result는 block(막음), warn(직원에게 물어봄), mask(가려서 보냄), pass(그대로 보냄).
+  // masked는 가릴 수 있는 것을 모두 가린 글. 막을 때는 보내지 않으므로 없다.
+  function decide(text, { actions = {}, words = [], limit = 0, combos = [] } = {}) {
+    const actionOf = (label) => actions[label] || "mask";
+    const strict = { block: 0, mask: 1, warn: 2 };
+    const m = new Masker(LABELS.filter((label) => actionOf(label) === "allow"), words);
+    m.rank = (label) => strict[actionOf(label)] ?? 1;
+    const found = m.find(text);
+    const reasons = why(text, found, { limit, combos });
+    const kinds = [...new Set(found.filter((f) => actionOf(f.label) === "block").map((f) => f.label))];
+    const has = (action) => found.some((f) => actionOf(f.label) === action);
+    const result = reasons.length || kinds.length ? "block" : has("warn") ? "warn" : has("mask") ? "mask" : "pass";
+    const seen = new Map();
+    for (const f of found) {
+      const id = `${f.label}\u0000${f.key}`;
+      if (!seen.has(id)) seen.set(id, { label: f.label, value: hint(f.label, f.value), action: actionOf(f.label), times: 0 });
+      seen.get(id).times += 1;
+    }
+    return {
+      result,
+      reasons: [...kinds.map((label) => `${NAMES[label]}: "막기"로 정해져 있습니다.`), ...reasons],
+      findings: [...seen.values()],
+      count: judge(text, found).count,
+      masked: result === "block" ? "" : m.mask(text),
+    };
+  }
+
+  const api = { LABELS, NAMES, PERSONAL, COMBOS, COMBO_NAMES, find, judge, why, decide, Masker, hint };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.garigae = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { LABELS, NAMES, Masker, find, hint } = require("../rules.js");
+const { LABELS, NAMES, Masker, find, hint, judge, why, decide } = require("../rules.js");
 
 // 가짜 값. GitHub 푸시 보호에 걸리지 않도록 조립해서 만든다.
 const PEM = "-----BEGIN RSA PRIVATE" + " KEY-----\nMIIabc\n-----END RSA PRIVATE" + " KEY-----";
@@ -41,6 +41,49 @@ test("Python 구현과 같은 케이스를 통과한다", () => {
   for (const input of cases.keep) {
     assert.strictEqual(new Masker().mask(fill(input)), fill(input), input);
   }
+});
+
+test("건수와 조합도 Python 구현과 같게 센다", () => {
+  for (const [input, count, combos] of cases.judge) {
+    const text = fill(input);
+    assert.deepStrictEqual(judge(text, new Masker().find(text)), { count, combos }, input);
+  }
+  const list = "이름: 김철수 010-1234-5678\n이름: 이영희 010-2345-6789";
+  const found = new Masker().find(list);
+  assert.deepStrictEqual(why(list, found, {}), []);
+  assert.deepStrictEqual(why(list, found, { limit: 5, combos: ["account"] }), []);
+  assert.deepStrictEqual(why(list, found, { limit: 4, combos: ["contact"] }), [
+    "개인정보가 4건 들어 있습니다. 한 번에 4건 이상은 보낼 수 없습니다.",
+    "이름과 연락처(전화번호, 이메일)가 같은 줄에 있습니다. (2줄)",
+  ]);
+});
+
+test("정책 하나로 글이 어떻게 처리되는지 알려 준다", () => {
+  const text = "이름: 김철수 010-1234-5678\n메일 kim@example.com, kim@example.com";
+  assert.deepStrictEqual(decide("안녕하세요"), { result: "pass", reasons: [], findings: [], count: 0, masked: "안녕하세요" });
+  const masked = decide(text);
+  assert.strictEqual(masked.result, "mask");
+  assert.strictEqual(masked.masked, "이름: <NAME_1> <PHONE_1>\n메일 <EMAIL_1>, <EMAIL_1>");
+  assert.deepStrictEqual(masked.findings.map((f) => [f.label, f.action, f.times]), [["NAME", "mask", 1], ["PHONE", "mask", 1], ["EMAIL", "mask", 2]]);
+  assert.strictEqual(masked.count, 3);
+  assert.ok(!JSON.stringify(masked.findings).includes("1234-5678"), "찾은 값은 일부를 가려서 보여 준다");
+
+  const asked = decide(text, { actions: { EMAIL: "warn", NAME: "allow" } });
+  assert.strictEqual(asked.result, "warn");
+  assert.strictEqual(asked.masked, "이름: 김철수 <PHONE_1>\n메일 <EMAIL_1>, <EMAIL_1>");
+  assert.strictEqual(asked.count, 2);
+
+  const blocked = decide(text, { actions: { PHONE: "block" }, limit: 3, combos: ["contact", "id"] });
+  assert.strictEqual(blocked.result, "block");
+  assert.strictEqual(blocked.masked, "");
+  assert.deepStrictEqual(blocked.reasons, [
+    '전화번호: "막기"로 정해져 있습니다.',
+    "개인정보가 3건 들어 있습니다. 한 번에 3건 이상은 보낼 수 없습니다.",
+    "이름과 연락처(전화번호, 이메일)가 같은 줄에 있습니다. (1줄)",
+  ]);
+  // 검사하지 않는 종류는 세지도 않는다.
+  assert.strictEqual(decide(text, { actions: { NAME: "allow" }, combos: ["contact"] }).result, "mask");
+  assert.strictEqual(decide("가온 프로젝트", { words: ["가온"], actions: { WORD: "block" } }).result, "block");
 });
 
 test("금칙어도 Python 구현과 같은 케이스를 통과한다", () => {

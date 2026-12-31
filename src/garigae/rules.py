@@ -423,6 +423,17 @@ LABELS = list(dict.fromkeys(rule.label for rule in RULES)) + [WORD]
 
 MIN_WORD, MAX_WORD, MAX_WORDS = 2, 50, 200
 
+# 건수 정책이 세는 개인정보. 키와 비밀번호, 사업자등록번호, 금칙어는 사람의 정보가 아니어서 세지 않는다.
+PERSONAL = ("EMAIL", "RRN", "PASSPORT", "CARD", "ACCOUNT", "DRIVER", "PHONE", "NAME", "ADDRESS")
+# 조합 정책. 이름이 이 종류와 같은 줄(표의 같은 행)에 있으면 걸린다.
+COMBOS = {
+    "contact": ("PHONE", "EMAIL"),
+    "account": ("ACCOUNT",),
+    "id": ("RRN", "PASSPORT", "DRIVER"),
+}
+# 건수 정책의 범위. 0이면 쓰지 않는다. 1건에 막으면 "막기"와 다르지 않아 2건부터 받는다.
+MIN_LIMIT, MAX_LIMIT = 2, 1000
+
 
 def clean_words(words: Iterable[str]) -> list:
     """앞뒤 공백, 빈 말, 중복을 없앤다. 너무 짧거나 길거나 많으면 ValueError."""

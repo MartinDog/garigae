@@ -1,8 +1,9 @@
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Collection, Dict, List, Set, Tuple
 
-from .rules import LABELS, RULES, WORD, _address_key, table_values, word_pattern
+from .rules import COMBOS, LABELS, PERSONAL, RULES, WORD, _address_key, table_values, word_pattern
 
 # 다른 곳에서도 찾아볼 이름의 수. 수만 줄의 명단에서 느려지지 않게 한다.
 MAX_NAMES = 500
@@ -61,6 +62,29 @@ def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> 
         elif priority[f.label] < priority[result[-1].label]:
             result[-1] = f
     return result
+
+
+def judge(text: str, findings: List[Finding]) -> Tuple[int, Dict[str, int]]:
+    """건수 정책과 조합 정책이 보는 것. (서로 다른 개인정보의 수, 조합마다 걸린 줄의 수)를 돌려준다.
+
+    한 건은 서로 다른 값 하나다. 같은 전화번호가 100번 나와도 1건이다.
+    이미 가린 표시(<PHONE_1>)도 값 하나로 센다. 여러 번에 나눠 붙여넣어도 보낼 때는 함께 세려는 것이다.
+    조합은 이름과 상대 종류가 같은 줄에 있을 때만 본다. 걸리지 않은 조합은 돌려주지 않는다.
+    """
+    items = [(f.label, f.key, f.start) for f in findings if f.label in PERSONAL]
+    for match in _PLACEHOLDER.finditer(text):
+        label = match.group()[1:].rsplit("_", 1)[0]
+        if label in PERSONAL:
+            items.append((label, match.group(), match.start()))
+    breaks = [i for i, ch in enumerate(text) if ch == "\n"]
+    lines: Dict[int, Set[str]] = {}
+    for label, _, start in items:
+        lines.setdefault(bisect_right(breaks, start - 1), set()).add(label)
+    combos = {
+        name: sum(1 for labels in lines.values() if "NAME" in labels and labels.intersection(partners))
+        for name, partners in COMBOS.items()
+    }
+    return len({(label, key) for label, key, _ in items}), {name: n for name, n in combos.items() if n}
 
 
 class Masker:
