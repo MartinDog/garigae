@@ -88,6 +88,12 @@ async function open(kind) {
   return { page, state };
 }
 
+// 가리고 이어서 보낼 때까지 기다린다.
+async function afterSend(page, state) {
+  await page.waitForFunction(() => window.sent.length, null, { timeout: 4000 });
+  return (await state()).sent;
+}
+
 const tests = {
   async "민감정보가 없으면 그대로 보낸다"(kind) {
     const { page, state } = await open(kind);
@@ -96,18 +102,14 @@ const tests = {
     assert.deepStrictEqual((await state()).sent, ["안녕하세요"]);
   },
 
-  async "입력한 민감정보는 Enter를 막고 가린다"(kind) {
+  async "입력한 민감정보는 Enter를 누르면 가려서 보낸다"(kind) {
     reports.length = 0;
     await configure({ account: "kim", reportUrl, expose: [] });
     const { page, state } = await open(kind);
     await page.keyboard.type("번호는 010-1234-5678 입니다");
     await page.keyboard.press("Enter");
-    let s = await state();
-    assert.deepStrictEqual(s.sent, [], "첫 Enter는 막혀야 한다");
-    assert.strictEqual(s.text, "번호는 <PHONE_1> 입니다");
-    await page.keyboard.press("Enter");
-    s = await state();
-    assert.deepStrictEqual(s.sent, ["번호는 <PHONE_1> 입니다"]);
+    await page.keyboard.press("Enter"); // 급하게 두 번 눌러도 한 번만 보낸다.
+    assert.deepStrictEqual((await afterSend(page, state)).filter(Boolean), ["번호는 <PHONE_1> 입니다"]);
 
     assert.strictEqual(reports.length, 1, "보고는 한 번");
     assert.ok(!reports[0].includes("1234"), "보고에 값 전체가 없어야 한다");
@@ -118,14 +120,30 @@ const tests = {
     await configure({ account: "", reportUrl: "" });
   },
 
-  async "보내기 버튼 클릭도 막고 가린다"(kind) {
+  async "보내기 버튼을 눌러도 가려서 보낸다"(kind) {
     const { page, state } = await open(kind);
     await page.keyboard.type("메일 kim@example.com 확인");
     await page.click("#send");
-    let s = await state();
-    assert.deepStrictEqual(s.sent, [], "첫 클릭은 막혀야 한다");
-    assert.strictEqual(s.text, "메일 <EMAIL_1> 확인");
-    await page.click("#send");
+    assert.deepStrictEqual(await afterSend(page, state), ["메일 <EMAIL_1> 확인"]);
+  },
+
+  async "다른 버튼을 눌러도 가린 뒤에 그 버튼만 누른다"(kind) {
+    const { page, state } = await open(kind);
+    await page.keyboard.type("메일 kim@example.com 확인");
+    await page.click("#other");
+    await page.waitForFunction(() => window.otherClicked);
+    assert.deepStrictEqual(await state(), { text: "메일 <EMAIL_1> 확인", sent: [] });
+  },
+
+  async "사이트가 다시 일으킨 전송을 받지 않으면 가린 글을 남긴다"(kind) {
+    const { page, state } = await open(kind);
+    // 사람이 누른 것만 받는 사이트를 흉내 낸다.
+    await page.evaluate(() => document.addEventListener("keydown", (e) => e.isTrusted || e.stopImmediatePropagation(), true));
+    await page.keyboard.type("메일 kim@example.com 확인");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    assert.deepStrictEqual(await state(), { text: "메일 <EMAIL_1> 확인", sent: [] });
+    await page.keyboard.press("Enter");
     assert.deepStrictEqual((await state()).sent, ["메일 <EMAIL_1> 확인"]);
   },
 
@@ -148,13 +166,9 @@ const tests = {
       await page.keyboard.type(line);
     }
     await page.keyboard.press("Enter");
-    let s = await state();
-    assert.deepStrictEqual(s.sent, []);
-    assert.ok(s.text.includes("<PRIVATE_KEY_1>") && !s.text.includes("MIIabc"), s.text);
-    await page.keyboard.press("Enter");
-    s = await state();
-    assert.strictEqual(s.sent.length, 1);
-    assert.ok(!s.sent[0].includes("MIIabc"), s.sent[0]);
+    const all = await afterSend(page, state);
+    assert.strictEqual(all.length, 1);
+    assert.ok(all[0].includes("<PRIVATE_KEY_1>") && !all[0].includes("MIIabc"), all[0]);
   },
 
   async "노출로 설정한 종류는 가리지 않는다"(kind) {
@@ -163,9 +177,7 @@ const tests = {
     await page.waitForTimeout(200);
     await page.keyboard.type("메일 kim@example.com 번호 010-1234-5678");
     await page.keyboard.press("Enter");
-    assert.strictEqual((await state()).text, "메일 kim@example.com 번호 <PHONE_1>");
-    await page.keyboard.press("Enter");
-    assert.deepStrictEqual((await state()).sent, ["메일 kim@example.com 번호 <PHONE_1>"]);
+    assert.deepStrictEqual(await afterSend(page, state), ["메일 kim@example.com 번호 <PHONE_1>"]);
     await configure({ actions: {} });
   },
 
@@ -327,7 +339,7 @@ const tests = {
     const { page, state } = await open(kind);
     await page.keyboard.type("010-9999-8888");
     await page.keyboard.press("Enter"); // 이 대화에서 PHONE_1이 된다.
-    await state();
+    await afterSend(page, state);
     const cdp = await context.newCDPSession(page);
     await cdp.send("Page.enable");
     await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
@@ -385,10 +397,7 @@ const tests = {
     const { page, state } = await open(kind);
     await page.keyboard.type("번호 010-1234-5678");
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(150);
-    await page.keyboard.press("Enter");
-    let s = await state();
-    assert.deepStrictEqual(s.sent, ["번호 <PHONE_1>"], JSON.stringify(s));
+    assert.deepStrictEqual(await afterSend(page, state), ["번호 <PHONE_1>"]);
     // 새 대화의 첫 전송 뒤에 주소가 바뀌어도 이어진다.
     await page.evaluate(() => {
       history.pushState({}, "", "/c/6f1e2a3b-1111");
@@ -437,9 +446,8 @@ const tests = {
     await page.locator('textarea, [contenteditable="true"]').first().click();
     await page.keyboard.type("010-5555-6666");
     await page.keyboard.press("Enter");
-    s = await state();
-    assert.deepStrictEqual(s.sent.slice(1), [], "가리기 전에 보내지 않는다");
-    assert.strictEqual(s.text, "<PHONE_2>");
+    await page.waitForFunction(() => window.sent.length > 1);
+    assert.deepStrictEqual((await state()).sent.slice(1), ["<PHONE_2>"]);
   },
 };
 

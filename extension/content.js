@@ -199,7 +199,8 @@
 
   // 입력창의 민감정보를 정책대로 처리한다. done은 붙여넣으면서 이미 가린 것.
   // 막을 것이 있으면 막고, 물어볼 것이 있으면 물어본다. 어느 쪽이든 전송은 사용자가 다시 한다.
-  async function handle(targets, done, verb) {
+  // 가리기만 했으면 resend로 이어서 보낸다.
+  async function handle(targets, done, verb, resend) {
     let failed = false;
     async function maskAll(wants) {
       busy = true;
@@ -238,6 +239,8 @@
     }
     report(done, "masked");
 
+    const resolved = done.length && !failed && !blocked.length && !warned.length;
+    if (resend && resolved && (await resend())) verb = "가려서 보냈습니다.";
     const masked = done.length ? `민감정보 ${done.length}개(${summary(done)})를 ${verb}` : "";
     if (failed) {
       ui.toast(
@@ -256,7 +259,35 @@
     event.stopImmediatePropagation();
   }
 
-  // 보내려는 순간: 입력창에 민감정보가 남아 있으면 전송을 막고 정책대로 처리한다.
+  // 멈춘 전송을 가린 뒤에 다시 일으키는 함수를 만든다. 입력창이 비었으면 보낸 것으로 보고 true를 돌려준다.
+  // 이 사이에 화면이 바뀌었거나 가릴 것이 남았으면 보내지 않는다.
+  function resender(event, targets) {
+    const origin = event.composedPath()[0];
+    const button = origin instanceof Element ? origin.closest(BUTTON) : null;
+    const { type, submitter, key, code, keyCode, which, ctrlKey, metaKey, altKey } = event;
+    const at = location.href;
+    return async () => {
+      busy = true;
+      await tick(100); // 사이트가 바뀐 글을 자기 상태에 반영할 시간을 준다.
+      busy = false;
+      if (location.href !== at || !(button || origin).isConnected || targets.some((el) => !el.isConnected)) return false;
+      if ([...new Set([...targets, ...editors()])].some((el) => pending(read(el).text).length)) return false;
+      if (type === "submit") origin.requestSubmit(submitter);
+      else if (button) button.click();
+      else {
+        origin.dispatchEvent(new KeyboardEvent("keydown", {
+          key, code, keyCode, which, ctrlKey, metaKey, altKey, bubbles: true, cancelable: true, composed: true,
+        }));
+      }
+      for (let i = 0; i < 30; i += 1) {
+        await tick(50);
+        if (targets.every((el) => !el.isConnected || !read(el).text.trim())) return true;
+      }
+      return false;
+    };
+  }
+
+  // 보내려는 순간: 입력창에 민감정보가 남아 있으면 전송을 멈추고 정책대로 처리한다.
   function onSubmit(event) {
     if (ui.owns(event)) return;
     if (busy) return stop(event);
@@ -267,7 +298,7 @@
       return;
     }
     stop(event);
-    handle(targets, [], "가렸습니다.\n확인한 뒤 다시 보내세요.");
+    handle(targets, [], "가렸습니다.\n확인한 뒤 다시 보내세요.", resender(event, targets));
   }
 
   // 붙여넣는 순간: 막을 것이 있으면 붙여넣지 않고, 가릴 것이 있으면 가린 글을 대신 붙여넣는다.

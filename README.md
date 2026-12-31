@@ -15,7 +15,7 @@
   <a href="#혼자-쓰기">혼자 쓰기</a> ·
   <a href="#회사에서-쓰기">회사에서 쓰기</a> ·
   <a href="#자주-묻는-질문">자주 묻는 질문</a> ·
-  <a href="ReadMeForDev.md">개발자 안내</a>
+  <a href="#개발자용도-있어요">개발자용</a>
 </p>
 
 ![왼쪽은 내가 쓴 글, 오른쪽은 이름과 전화번호가 가려져 AI가 받는 글](docs/try.png)
@@ -33,6 +33,16 @@
 
 AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보거나, 원래 이름으로 바꿔 복사할 수 있습니다.
 
+## 언제 가려 주나요?
+
+| 언제 | 어떻게 되나요 |
+|---|---|
+| 붙여넣을 때 | 가린 글이 대신 들어갑니다. |
+| 직접 쓰고 보낼 때 | 엔터나 보내기 버튼을 누르면 글 전체를 검사하고, **가린 글로 바꿔서 보냅니다.** |
+| 파일을 붙일 때 | 엑셀, 워드, 파워포인트, 한글(hwpx) 파일의 내용을 검사하고, 가린 파일로 바꿔서 붙일 수 있습니다. |
+
+보내기 전에 직원에게 한 번 묻거나, 아예 보내지 못하게 막을 수도 있습니다.
+
 ## 무엇을 찾나요?
 
 | 종류 | 예 |
@@ -40,8 +50,6 @@ AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보
 | 사람 | 이름, 전화번호, 이메일, 주소, 주민등록번호·외국인등록번호 |
 | 돈 | 계좌번호, 카드번호, 사업자등록번호 |
 | 회사 | 직접 정한 금칙어(프로젝트 이름, 거래처 이름 등), 시스템의 비밀번호와 키 |
-
-엑셀, 워드, 파워포인트, 한글(hwpx) 파일을 붙일 때도 내용을 검사하고, 가린 파일로 바꿔서 붙일 수 있습니다.
 
 ## 혼자 쓰기
 
@@ -51,7 +59,7 @@ AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보
 2. 크롬 주소창에 `chrome://extensions`를 적고 엔터를 누릅니다. 엣지는 `edge://extensions`입니다.
 3. **개발자 모드**를 켭니다.
 4. **압축해제된 확장 프로그램을 로드합니다**를 누르고, 압축을 푼 폴더 안의 `extension` 폴더를 고릅니다.
-5. 열려 있던 AI 화면을 새로 고칩니다. `010-1234-5678`을 붙여넣어 `<PHONE_1>`로 바뀌면 다 된 것입니다.
+5. 열려 있던 AI 화면을 새로 고칩니다. `010-1234-5678`을 붙여넣거나 직접 써서 보낼 때 `<PHONE_1>`로 바뀌면 다 된 것입니다.
 
 확장은 압축을 푼 폴더에서 실행되므로 폴더를 지우거나 옮기지 마세요. 아직 Chrome 웹 스토어에 올리지 않아 이렇게 넣어야 합니다.
 
@@ -83,6 +91,22 @@ AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보
 
 컴퓨터를 잘 아는 사람이 곁에 있으면 더 쉽습니다. 자세한 설정은 [개발자 안내](ReadMeForDev.md#관리-서버)에 있습니다.
 
+## 개발자용도 있어요!
+
+코드를 다루는 분은 이렇게도 쓸 수 있습니다. 찾는 규칙은 확장과 같습니다.
+
+| | 하는 일 | 안내 |
+|---|---|---|
+| Claude Code 스킬 | 입력한 글에 비밀번호나 키, 개인정보가 있으면 Claude에게 보내기 전에 막고, 가린 글을 클립보드에 넣어 줍니다. | [스킬 안내](skills/README.md) |
+| 터미널 명령 | 로그나 설정 파일을 가려서 출력합니다. 예: `garigae error.log` | [개발자 안내](ReadMeForDev.md#cli-사용법) |
+| pre-commit과 CI | 키나 개인정보가 저장소에 올라가지 않게 검사합니다. | [개발자 안내](ReadMeForDev.md#pre-commit과-ci) |
+
+Claude Code를 쓴다면 이 한 줄로 설치합니다.
+
+```
+/plugin install garigae --marketplace MartinDog/garigae
+```
+
 ## 자주 묻는 질문
 
 **돈이 드나요?**
@@ -113,12 +137,12 @@ AI의 답변에 `<NAME_1>`이 나오면 마우스를 올려 원래 이름을 보
 
 ## 더 보기
 
-- [개발자 안내](ReadMeForDev.md): 터미널 명령, Claude Code 플러그인, 서버 옵션, 탐지 규칙
+- [Claude Code 스킬 안내](skills/README.md) · [개발자 안내](ReadMeForDev.md)(터미널 명령, 서버 옵션, 탐지 규칙)
 - [브라우저 확장 안내](extension/README.md) · [ISMS-P 대응표](docs/isms-p.md) · [개인정보 처리방침](docs/privacy.md)
 
 ## English
 
-**garigae** is a free, open-source (MIT) DLP (data loss prevention) tool that masks Korean personal data and secrets *before* they reach ChatGPT, Claude, Gemini or Copilot. It includes a browser extension, a self-hosted dashboard for small teams, a zero-dependency Python CLI and a Claude Code plugin. Detection runs locally. It finds names, phone numbers, addresses, resident registration numbers, bank accounts, card numbers, emails, API keys and tokens, in text and in Office attachments. See [the developer guide](ReadMeForDev.md#english).
+**garigae** is a free, open-source (MIT) DLP (data loss prevention) tool that masks Korean personal data and secrets *before* they reach ChatGPT, Claude, Gemini or Copilot. It includes a browser extension, a self-hosted dashboard for small teams, a zero-dependency Python CLI and a Claude Code plugin. Detection runs locally. It finds names, phone numbers, addresses, resident registration numbers, bank accounts, card numbers, emails, API keys and tokens, in text and in Office attachments. See the [Claude Code skills](skills/README.md#english) and [the developer guide](ReadMeForDev.md#english).
 
 ## 라이선스
 
