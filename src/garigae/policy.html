@@ -51,6 +51,11 @@
     </table></div>
   </section>
   <section class="card">
+    <h2><label for="files">첨부 파일</label></h2>
+    <p class="note">첨부 파일과 그림의 내용은 검사하지 못합니다. 그래서 붙이기 전에 직원에게 확인을 받거나, 아예 붙이지 못하게 합니다. 파일을 붙인 사실은 서버에 보고하지 않습니다.</p>
+    <select id="files"><option value="warn">물어보기</option><option value="block">막기</option><option value="allow">묻지 않음</option></select>
+  </section>
+  <section class="card">
     <h2><label for="words">금칙어</label></h2>
     <p class="note">프로젝트 이름, 거래처 이름처럼 밖으로 나가면 안 되는 말을 한 줄에 하나씩 적습니다. 2자에서 50자까지, 200개까지 넣을 수 있습니다. 직원 PC에도 이 목록이 저장되므로, 직원이 알면 안 되는 말은 넣지 마세요.</p>
     <textarea id="words" spellcheck="false"></textarea>
@@ -90,6 +95,7 @@ function render(data) {
     }
     return tr;
   }));
+  $("files").value = data.files;
   $("words").value = data.words.join("\n");
 }
 
@@ -108,7 +114,7 @@ $("form").addEventListener("submit", async (e) => {
   const actions = {};
   for (const input of document.querySelectorAll("#kinds input:checked")) actions[input.name] = input.value;
   try {
-    await call({ actions, words: $("words").value.split("\n") });
+    await call({ actions, files: $("files").value, words: $("words").value.split("\n") });
     say("저장했습니다. 직원 PC에는 보통 10분 안에 적용됩니다.");
   } catch (err) {
     say("저장하지 못했습니다. " + err.message, true);

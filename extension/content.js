@@ -13,6 +13,7 @@
   const POLICY_EVERY = 10 * 60 * 1000;
 
   let actions = {}; // 종류마다 할 일. 설정을 읽기 전에는 모든 종류를 가린다.
+  let files = "warn";
   let words = [];
   let busy = false; // 가리는 중에는 전송을 막는다.
   let ours = false; // 우리가 만든 붙여넣기 이벤트는 다시 검사하지 않는다.
@@ -25,6 +26,7 @@
   const refresh = () =>
     globalThis.garigaeSettings.load().then((s) => {
       actions = s.actions;
+      files = s.files;
       words = s.words;
     });
   refresh();
@@ -287,7 +289,9 @@
     }
     const wants = (f) => actionOf(f) === "mask";
     const done = found.filter(wants);
-    if (!done.length) return;
+    // 엑셀의 셀을 복사하면 글과 함께 그림이 들어 있다. 검사하지 못하는 그림은 빼고 글만 붙여넣는다.
+    const picture = files !== "allow" && event.clipboardData.files.length > 0;
+    if (!done.length && !picture) return;
     stop(event);
     reservePage();
     const masked = masker().mask(text, wants);
@@ -332,5 +336,6 @@
     true
   );
 
+  globalThis.garigaeFiles = { action: () => files };
   globalThis.garigaeRestore.start(masker, () => busy);
 })();

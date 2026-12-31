@@ -51,6 +51,8 @@ NAMES = {
 }
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
+# 첨부 파일을 다루는 방법. 내용을 검사하지 못하므로 가리기는 없다.
+FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음"}
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
 RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
@@ -122,9 +124,13 @@ def clean_policy(data: dict) -> dict:
     words = data.get("words", [])
     if not isinstance(actions, dict) or not isinstance(words, list):
         raise ValueError("정책의 형식이 올바르지 않습니다.")
+    files = data.get("files", "warn")
+    if not isinstance(files, str) or files not in FILE_NAMES:
+        raise ValueError("첨부 파일을 다루는 방법이 올바르지 않습니다.")
     if any(label not in LABELS or action not in ACTIONS for label, action in actions.items()):
         raise ValueError("모르는 종류나 처리 방법이 있습니다.")
-    return {"actions": {label: actions.get(label, "mask") for label in LABELS}, "words": clean_words(words)}
+    return {"actions": {label: actions.get(label, "mask") for label in LABELS},
+            "files": files, "words": clean_words(words)}
 
 
 def month_range(month: str) -> Tuple[datetime, datetime]:
@@ -278,7 +284,7 @@ class Store:
         with self.lock, self.db:
             self.db.execute(
                 "INSERT INTO policy_log VALUES (?, ?, ?)",
-                (int(time.time() if now is None else now), json.dumps(policy["actions"]),
+                (int(time.time() if now is None else now), json.dumps(dict(policy["actions"], FILE=policy["files"])),
                  len(policy["words"])),
             )
 
@@ -458,6 +464,7 @@ class Store:
             "sites": [{"name": name, "count": count} for name, count in self._query(
                 "SELECT site, SUM(n)" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", days)],
             "words": before[0][2] if before else 0,
+            "files": actions.get("FILE"),  # 이 기능이 없던 때의 기록에는 없다.
             "policyChanges": [row[0] for row in changes],
             # 이 날보다 앞의 기록은 없다. 서버를 늦게 설치했거나 보관 기간이 지나 지워졌다.
             "oldest": oldest,
@@ -483,6 +490,8 @@ def policy_changes(before: dict, after: dict) -> str:
         f"{NAMES[label]}: {names[before['actions'][label]]} → {names[after['actions'][label]]}"
         for label in LABELS if before["actions"][label] != after["actions"][label]
     ]
+    if before["files"] != after["files"]:
+        parts.append(f"첨부 파일: {FILE_NAMES[before['files']]} → {FILE_NAMES[after['files']]}")
     old, new = set(before["words"]), set(after["words"])
     if old != new:
         parts.append(f"금칙어 {len(old)}개 → {len(new)}개 (추가 {len(new - old)}, 삭제 {len(old - new)})")

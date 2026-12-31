@@ -1,6 +1,7 @@
 "use strict";
 
 const ACTION_NAMES = { mask: "가리기", warn: "물어보기", block: "막기", allow: "검사 안 함" };
+const FILE_NAMES = { warn: "물어보기", block: "막기", allow: "묻지 않음" };
 const $ = (id) => document.getElementById(id);
 
 async function show() {
@@ -18,6 +19,9 @@ async function show() {
       return row;
     })
   );
+  $("files").replaceChildren(...garigaeSettings.FILE_ACTIONS.map((action) => new Option(FILE_NAMES[action], action)));
+  $("files").value = settings.files;
+  $("files").disabled = settings.managed.includes("files");
   $("words").value = settings.ownWords.join("\n");
   $("company").hidden = !settings.companyWords;
   $("company").textContent = `회사에서 정한 금칙어 ${settings.companyWords}개도 함께 찾습니다.`;
@@ -43,6 +47,7 @@ $("form").addEventListener("submit", async (event) => {
       [...document.querySelectorAll("[data-kind]")].map((select) => [select.dataset.kind, select.value])
     );
   }
+  if (!managed.includes("files")) values.files = $("files").value;
   await chrome.storage.local.set(values);
   await show();
   // 너무 짧거나 길거나 많은 금칙어는 빠진다. 빠졌으면 알려 준다.

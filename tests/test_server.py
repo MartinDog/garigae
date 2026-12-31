@@ -581,7 +581,7 @@ class Policy(Http):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         policy = json.loads(body)
-        self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "words": []})
+        self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": []})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
     def test_admin_changes_it(self):
@@ -616,7 +616,7 @@ class Policy(Http):
     def test_rejects_bad_policy(self):
         self.login()
         for bad in ({"actions": {"PHONE": "nope"}}, {"actions": {"NOPE": "mask"}}, {"actions": []},
-                    {"words": "가온"}, {"words": ["가"]}, {"words": ["가" * 51]}, {"words": [1]},
+                    {"words": "가온"}, {"files": "mask"}, {"files": []}, {"words": ["가"]}, {"words": ["가" * 51]}, {"words": [1]},
                     {"words": ["말%d" % i for i in range(201)]}):
             with self.subTest(str(bad)[:40]):
                 status, _, body = self.request("/api/policy", json_body=bad)
@@ -643,6 +643,26 @@ class Policy(Http):
         self.assertEqual(self.request("/api/company", json_body={"company": " 가리개상사 "})[0], 200)
         self.assertEqual(json.loads(self.request("/api/monthly?month=2026-12")[2])["company"], "가리개상사")
         self.assertEqual(self.request("/api/company", json_body={"company": 1})[0], 400)
+
+
+class Files(Http):
+    def test_policy(self):
+        self.login()
+        self.assertEqual(self.request("/api/policy", json_body={"files": "block"})[0], 200)
+        self.assertEqual(self.app.policy["files"], "block")
+        self.assertEqual(json.loads(self.request("/policy/" + self.app.settings["report_key"])[2])["files"], "block")
+        self.assertIn("첨부 파일: 물어보기 → 막기", [row[4] for row in self.store.audit({})])
+        month = datetime.now().strftime("%Y-%m")
+        self.assertEqual(json.loads(self.request("/api/monthly?month=" + month)[2])["files"], "block")
+
+    def test_old_policy_asks(self):
+        self.app.settings["policy"] = {"actions": {"PHONE": "block"}, "words": []}
+        self.assertEqual((self.app.policy["files"], self.app.policy["actions"]["PHONE"]), ("warn", "block"))
+
+    def test_same_choices_as_the_extension(self):
+        text = (server.extension_dir() / "settings.js").read_text("utf-8")
+        found = re.search(r"FILE_ACTIONS = (\[.*?\])", text).group(1)
+        self.assertEqual(json.loads(found), list(server.FILE_NAMES))
 
 
 class Users(Http):

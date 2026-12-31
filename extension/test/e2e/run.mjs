@@ -30,6 +30,24 @@ const bundle = await esbuild.build({
 const html = `<!doctype html><meta charset="utf-8">
 <style>#editor, #editor * { white-space: pre-wrap } #editor, textarea { min-height: 80px; width: 500px; border: 1px solid #888 }</style>
 <div id="editor"></div><button id="send">보내기</button><button id="other">다른 버튼</button>
+<input type="file" id="file" multiple><button id="attach">파일</button><div id="zone">여기에 놓기</div>
+<script>
+  // 사이트가 받은 파일의 이름과 내용. 실제 사이트처럼 화면에 붙이지 않은 입력칸, 놓기, 붙여넣기를 모두 받는다.
+  window.got = [];
+  const take = (how, files) => [...files].forEach(async (f) => window.got.push(how + ":" + f.name + ":" + (await f.text()).slice(0, 5)));
+  document.getElementById("file").addEventListener("change", (e) => {
+    take("input", e.target.files);
+    e.target.value = ""; // 비우지 않으면 같은 파일을 다시 골라도 이벤트가 나지 않는다.
+  });
+  document.getElementById("attach").addEventListener("click", () => {
+    const input = Object.assign(document.createElement("input"), { type: "file" });
+    input.onchange = () => take("detached", input.files);
+    input.click();
+  });
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => { e.preventDefault(); window.drops = (window.drops || 0) + 1; take("drop", e.dataTransfer.files); });
+  document.addEventListener("paste", (e) => take("paste", e.clipboardData.files));
+</script>
 <script>${bundle.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script>`;
 
 const reports = [];
@@ -213,6 +231,84 @@ const tests = {
     await configure({ actions: {}, words: [], account: "", reportUrl: "" });
   },
 
+  async "첨부 파일은 정책대로 묻거나 막는다"(kind) {
+    const { page, state } = await open(kind);
+    const cdp = await context.newCDPSession(page);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "garigae-file-")), "list.csv");
+    fs.writeFileSync(file, "kim,010-1234-5678");
+    // 사람이 고른 것과 같은 이벤트가 나도록 브라우저의 파일 창을 통해 고른다.
+    await cdp.send("Page.enable");
+    await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
+    const pick = async (selector) => {
+      const opened = new Promise((resolve) => cdp.once("Page.fileChooserOpened", resolve));
+      await page.click(selector);
+      const { backendNodeId } = await opened;
+      await cdp.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
+    };
+    const drop = async () => {
+      const box = await page.locator("#zone").boundingBox();
+      const at = { x: box.x + 5, y: box.y + 5, data: { items: [], files: [file], dragOperationsMask: 1 } };
+      for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, ...at });
+    };
+    const paste = async (text) => {
+      await page.evaluate(async (t) => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 4, height: 4 });
+        canvas.getContext("2d").fillRect(0, 0, 4, 4);
+        const png = await new Promise((resolve) => canvas.toBlob(resolve));
+        const items = { "image/png": png, ...(t ? { "text/plain": new Blob([t], { type: "text/plain" }) } : {}) };
+        await navigator.clipboard.write([new ClipboardItem(items)]);
+      }, text);
+      await page.locator('textarea, [contenteditable="true"]').first().click();
+      await page.keyboard.press("Control+V");
+    };
+    const ways = { input: () => pick("#file"), detached: () => pick("#attach"), drop, paste };
+    const got = async () => {
+      await page.waitForTimeout(250);
+      return page.evaluate(() => window.got.splice(0).map((g) => g.split(":")[0]));
+    };
+    const asking = () => page.evaluate(() => Boolean(document.getElementById("garigae-ask")));
+
+    for (const [name, add] of Object.entries(ways)) {
+      await add();
+      assert.deepStrictEqual(await got(), [], `${name}: 묻기 전에 넘기지 않는다`);
+      assert.ok(await asking(), `${name}: 묻는다`);
+      await page.keyboard.press("Enter"); // 첫 단추: 붙이지 않기
+      assert.deepStrictEqual(await got(), [], `${name}: 붙이지 않기`);
+      assert.ok(!(await asking()));
+      await add();
+      await page.waitForTimeout(200);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      assert.deepStrictEqual(await got(), [name], `${name}: 붙이기`);
+    }
+    assert.strictEqual(await page.evaluate(() => window.drops), 2, "취소해도 놓기가 끝난 것을 알린다");
+
+    // 엑셀에서 복사한 셀처럼 글과 그림이 함께 있으면 글만 넣는다.
+    await paste("표 010-1234-5678");
+    assert.deepStrictEqual(await got(), []);
+    assert.ok(!(await asking()));
+    assert.ok((await state()).text.includes("표 <PHONE_1>"), (await state()).text);
+    await paste("그냥 글");
+    assert.deepStrictEqual(await got(), []);
+    assert.ok((await state()).text.includes("그냥 글"));
+
+    await configure({ files: "block" });
+    await page.waitForTimeout(200);
+    for (const [name, add] of Object.entries(ways)) {
+      await page.evaluate(() => document.getElementById("garigae-toast")?.remove());
+      await add();
+      assert.deepStrictEqual(await got(), [], `${name}: 막기`);
+      assert.ok(!(await asking()));
+      assert.ok(await page.evaluate(() => Boolean(document.getElementById("garigae-toast"))), `${name}: 막았다고 알린다`);
+    }
+    await configure({ files: "allow" });
+    await page.waitForTimeout(200);
+    for (const [name, add] of Object.entries(ways)) {
+      await add();
+      assert.deepStrictEqual(await got(), [name], `${name}: 묻지 않음`);
+    }
+  },
+
   async "답변의 표시를 원래 값으로 복사한다"(kind) {
     const { page, state } = await open(kind);
     await page.keyboard.type("번호 010-1234-5678");
@@ -278,7 +374,7 @@ const tests = {
 let failed = 0;
 for (const kind of KINDS) {
   for (const [name, run] of Object.entries(tests)) {
-    await configure({ actions: {}, words: [], account: "", reportUrl: "" });
+    await configure({ actions: {}, files: "warn", words: [], account: "", reportUrl: "" });
     try {
       await run(kind);
       console.log(`ok    ${kind}: ${name}`);

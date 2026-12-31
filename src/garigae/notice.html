@@ -34,6 +34,7 @@
   <h2>2. 동작 방식</h2>
   <p>업무용 PC의 브라우저에 설치한 확장이 ChatGPT, Claude, Gemini, Copilot 웹 화면에서만 동작합니다. 입력창에서 아래 종류를 찾으면 정해진 대로 처리합니다. 가린 값은 그 PC의 화면에서만 다시 볼 수 있습니다.</p>
   <table><thead><tr><th>처리 방법</th><th>종류</th></tr></thead><tbody id="actions"></tbody></table>
+  <p id="files"></p>
 
   <h2>3. 회사가 기록하는 것과 기록하지 않는 것</h2>
   <table>
@@ -103,6 +104,11 @@ function render(data) {
     }
     return [tr];
   }));
+  $("files").textContent = {
+    warn: "첨부 파일과 이미지의 내용은 검사하지 않습니다. 붙이기 전에 직원에게 확인만 받고, 붙였는지는 기록하지 않습니다.",
+    block: "첨부 파일과 이미지는 붙이지 못하게 막습니다. 내용은 검사하지 않고, 붙이려 했는지도 기록하지 않습니다.",
+    allow: "첨부 파일과 이미지의 내용은 검사하지 않습니다.",
+  }[data.files];
   const days = data.keepDays.toLocaleString("ko-KR");
   $("keep").textContent = data.keepDays ? `기록은 ${days}일이 지나면 지웁니다.${data.backupKeep ? ` 복구에 쓰는 백업본에는 최대 ${data.backupKeep}일 더 남습니다.` : ""}` : "기록을 지우는 기한을 정하지 않았습니다.";
   $("period").textContent = data.keepDays ? `수집한 날부터 ${days}일${data.keepDays < 31 ? " (서버에 접속한 날짜는 그달 말일까지)" : ""}${data.backupKeep ? `, 백업본은 최대 ${data.backupKeep}일 더 보관` : ""}` : "(보관 기간을 정하세요. 지금 서버는 기록을 지우지 않습니다)";

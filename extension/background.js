@@ -35,8 +35,8 @@ async function refreshPolicy() {
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) return;
-  const { actions, words } = await response.json();
-  await chrome.storage.local.set({ policy: { from, actions, words } });
+  const { actions, files, words } = await response.json();
+  await chrome.storage.local.set({ policy: { from, actions, files, words } });
 }
 const refresh = () => refreshPolicy().catch(() => {});
 

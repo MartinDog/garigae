@@ -47,6 +47,11 @@
         }
       }
     },
+    "files": {
+      "title": "첨부 파일",
+      "description": "warn(물어보기), block(막기), allow(묻지 않음) 중에서 고릅니다. 적지 않으면 물어봅니다.",
+      "type": "string"
+    },
     "words": {
       "title": "금칙어",
       "description": "밖으로 나가면 안 되는 말입니다. 2자에서 50자까지, 200개까지 넣을 수 있습니다.",

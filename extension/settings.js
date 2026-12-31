@@ -1,14 +1,16 @@
 // 설정을 읽는다. 사용자의 설정(chrome.storage.local)보다 관리자가 정한 값이 우선한다.
 // 관리자가 정한 값은 우선순위대로 셋이다.
 //   1. 브라우저 정책(chrome.storage.managed)
-//   2. 관리 서버에서 받은 정책(가릴 종류와 금칙어. background.js가 받아 policy에 넣어 둔다)
+//   2. 관리 서버에서 받은 정책(종류별로 할 일, 첨부 파일, 금칙어. background.js가 받아 policy에 넣어 둔다)
 //   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정과 보고 주소. deployed에 넣어 둔다)
 (function (root) {
   "use strict";
   const { LABELS } = root.garigae;
-  const KEYS = ["actions", "expose", "words", "account", "reportUrl"];
+  const KEYS = ["actions", "expose", "files", "words", "account", "reportUrl"];
   // 가려서 보냄, 물어봄, 막음, 그대로 보냄
   const ACTIONS = ["mask", "warn", "block", "allow"];
+  // 첨부 파일은 내용을 검사하지 못한다. 물어봄, 막음, 그대로 둠
+  const FILE_ACTIONS = ["warn", "block", "allow"];
   const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
   // 관리 서버의 보고 주소면 정책을 받을 주소를, 아니면 null을 돌려준다.
@@ -34,6 +36,10 @@
       })
     );
   }
+
+  // 첨부 파일을 다루는 방법. 모르는 값이면 물어본다. 정하지 않았으면 null.
+  const toFiles = (source) =>
+    source.files === undefined ? null : FILE_ACTIONS.includes(source.files) ? source.files : "warn";
 
   // 서버의 clean_words와 같은 기준으로 거른다.
   function toWords(value) {
@@ -62,18 +68,20 @@
     // 보고 주소를 바꾸면 예전 서버의 정책은 쓰지 않는다.
     const server = isObject(policy) && policy.from === policyUrl(reportUrl) ? policy : {};
     const ruled = toActions(managed) || toActions(server);
+    const ruledFiles = toFiles(managed) || toFiles(server);
     const companyWords = toWords(managed.words || server.words);
     return {
       actions: ruled || toActions(local) || toActions({ expose: [] }),
+      files: ruledFiles || toFiles(local) || "warn",
       words: toWords([...companyWords, ...toWords(local.words)]),
       ownWords: toWords(local.words),
       companyWords: companyWords.length,
       account: text("account"),
       reportUrl,
       // 관리자가 정해서 사용자가 바꿀 수 없는 항목
-      managed: [...(ruled ? ["actions"] : []), ...["account", "reportUrl"].filter((key) => key in fixed)],
+      managed: [...(ruled ? ["actions"] : []), ...(ruledFiles ? ["files"] : []), ...["account", "reportUrl"].filter((key) => key in fixed)],
     };
   }
 
-  root.garigaeSettings = { load, policyUrl, ACTIONS };
+  root.garigaeSettings = { load, policyUrl, ACTIONS, FILE_ACTIONS };
 })(globalThis);
