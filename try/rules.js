@@ -45,11 +45,31 @@
     return d.length >= 10 && d.length <= 14 && !/^01[016789][0-9]{7,8}$/.test(d);
   }
 
+  // 설정이나 코드의 "password=" 뒤에 온 것이 실제 값처럼 보이는지. 코드의 식이나 변수 이름은 뺀다.
+  function secretLike(value) {
+    if (!/^[\x21-\x7e]+$/.test(value) || /[()[\]{}<>]/.test(value) || /^[$%]/.test(value)) return false;
+    if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(value)) return false; // os.environ, config.password
+    if (/^[/~.]|:\//.test(value)) return false; // 경로와 주소
+    if (/^0x[0-9a-f]+$/i.test(value)) return false; // 코드의 16진수
+    // 글자, 숫자, 기호 가운데 둘 이상이 섞여 있어야 한다. my-app-secret 같은 이름은 글자뿐인 것으로 본다.
+    const kinds = [/[A-Za-z]/, /[0-9]/, /[^A-Za-z0-9_.-]/].filter((kind) => kind.test(value)).length;
+    return kinds >= 2;
+  }
+  // "API 키:" 같은 말 뒤에 온 것이 실제 키처럼 보이는지. 글자와 숫자가 섞인 긴 덩어리가 있어야 한다.
+  // expires_in_3600, user_session_token_v2 같은 이름과 파일 이름은 덩어리마다 글자뿐이거나 숫자뿐이어서 빠진다.
+  const mixed = (value) => /[0-9]/.test(value) && /[A-Za-z]/.test(value);
+  function keyLike(value) {
+    if (/^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(value)) return true;
+    return value.split(/[_.+/=%-]+/).some((part) => part.length >= 12 && mixed(part));
+  }
+  const PASSPORT_CELL = /^(?:[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})$/;
+  const PASSPORT_HEADS = new Set("여권번호 여권 passport passportno passportnumber".split(" "));
+
   // 이름처럼 보이지만 이름이 아닌 말. 앞의 것은 이 말로 시작하면, 뒤의 것은 똑같으면 뺀다.
   const NOT_NAME_START =
     "이처 이러 이것 이곳 이들 전화 문의 주문 고객 신청 연락 이번 이름 이메 주소 주민 주식 주임 안내 안전 서비 서버 서울 이전 이후 전체 전산 전국 전자 전달 전송 구매 구분 구글 지점 지역 지금 지원 홍보 우리 한국 한글 한번 강사 조회 조직 조합 공장 공사 공지 방문 방법 성명 성별 성함 오늘 오전 오후 오류 임시 임대 임차 임직 정산 정책 하나 하루 원본 원장 천안 현재 현장 현황 진행 진료 차량 차장 배송 배달 남자 여자 여성 여러 여기 민원 송금 송장 양식 문자 권한 황금 추가 추천 변경 변호 함께 신입 신분 신한 윤리 서류 유효 유무".split(" ");
   const NOT_NAME = new Set(
-    "이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간".split(" ")
+    "이사 이상 이하 이용 이용자 이용료 이용권 이유 이미 이제 이런 이쪽 정보 정보는 정보를 정보가 유지 유선 유선상 임원 장소 장비 정규직 문서 문서는 문서를 고정 고유 신규 서명 전문가 전무 최고 최대 최소 최대한 최종 최종본 최근 남성 노동자 지정 미정 전부 모두 원래 주말 주간 장난아 진짜아 정말아 전혀아 이건아 추기경 주인공 주인장 조부모 조물주 원작자 주지사".split(" ")
   );
   const NOT_CITY = "다시 즉시 혹시 역시 잠시 동시 표시 임시 일시 정시 당시 반드시 무시 제시 공시 요구 연구 친구 누구 가구 기구 도구 입구 출구 청구 복구 욕구 야구 축구 농구".split(" ");
   // 표에서 이름과 주소가 들어 있는 칸의 제목
@@ -63,7 +83,12 @@
 
   // "구매팀 과장", "이번달 고객"의 앞부분은 이름이 아니다.
   const validName = (value) =>
-    !(NOT_NAME.has(value) || NOT_NAME_START.some((w) => value.startsWith(w)) || /[팀점들달팅님부급별의는를에적]$/.test(value));
+    !(
+      NOT_NAME.has(value) ||
+      NOT_NAME_START.some((w) => value.startsWith(w)) ||
+      /(?:감독|배우|작가|피디|선생|교수|박사|목사|검사|형사|사장|병장|실장|여사|장군)$/.test(value) || // "홍감독님"은 성에 직함을 붙인 말이다.
+      /[팀점들달팅님부급별의는를에적날]$/.test(value) // "추운날씨"
+    );
   const validAddress = (value) => !NOT_CITY.some((w) => value.startsWith(w + " ")); // "다시 위로 3"
   const addressKey = (value) => value.replace(/[ ,]/g, "");
 
@@ -103,9 +128,12 @@
         for (const [i, label] of heads) {
           const cell = line.slice(...cells[i]);
           const value = trim(cell);
-          if (label === "NAME" ? !NAME_CELL.test(value) : value.length < 5 || value.startsWith("<")) continue;
+          const fits = label === "NAME" ? NAME_CELL.test(value)
+            : label === "PASSPORT" ? PASSPORT_CELL.test(value) : value.length >= 5 && !value.startsWith("<");
+          if (!fits) continue;
           const start = begin + cells[i][0] + cell.indexOf(value);
-          found.push({ label, start, end: start + value.length, value, key: label === "ADDRESS" ? addressKey(value) : value });
+          const key = label === "ADDRESS" ? addressKey(value) : label === "PASSPORT" ? value.toUpperCase() : value;
+          found.push({ label, start, end: start + value.length, value, key });
         }
         continue;
       }
@@ -113,10 +141,13 @@
       for (const sign of "\t|,") {
         if (!line.includes(sign)) continue;
         const row = cellsOf(line, sign);
-        row.forEach(([a, b], i) => {
-          const title = trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase();
+        const titles = row.map(([a, b]) => trim(line.slice(a, b)).replaceAll(" ", "").toLowerCase());
+        // 들여 쓴 줄이나 "address, key = row"는 CSV의 제목이 아니라 코드다.
+        if (sign === "," && (/^[ \t]/.test(line) || titles.some((title) => title.includes("=")))) continue;
+        titles.forEach((title, i) => {
           if (NAME_HEADS.has(title)) heads.push([i, "NAME"]);
           else if (ADDRESS_HEADS.has(title)) heads.push([i, "ADDRESS"]);
+          else if (PASSPORT_HEADS.has(title)) heads.push([i, "PASSPORT"]);
         });
         if (heads.length) {
           mark = sign;
@@ -135,7 +166,8 @@
       label: "PRIVATE_KEY",
       // END가 없으면(잘린 로그) 안전하게 끝까지 가린다.
       pattern:
-        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+        // 표시 바로 뒤가 따옴표이면 키가 아니라 표시만 적은 코드다.
+        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=\s|\\|$)[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g,
     },
     {
       label: "JWT",
@@ -155,8 +187,47 @@
         /secret_?access_?key["']?\s*[:=]\s*["']?(?<value>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/dgi,
     },
     {
+      label: "API_KEY", // OpenAI·Anthropic(sk-), Google(AIza), Slack(xox), Hugging Face(hf_), Stripe, GitLab
+      pattern:
+        /(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[0-9A-Za-z]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+      valid: mixed,
+    },
+    {
+      // Groq, Perplexity, xAI, NVIDIA, Tavily, Replicate, npm, Figma, Notion, Linear, Docker, Shopify, DigitalOcean,
+      // Google OAuth, SendGrid, PyPI, Postman, 텔레그램 봇. 길이는 넉넉히 잡고 글자와 숫자가 섞인 것만 본다.
+      label: "API_KEY",
+      pattern:
+        /(?<![A-Za-z0-9_-])(?:(?:gsk_|pplx-|xai-|nvapi-|tvly-|r8_|npm_|figd_|ntn_|lin_api_|dckr_pat_|shpat_|dop_v1_|ya29\.|GOCSPX-)[A-Za-z0-9_-]{24,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}|pypi-AgEI[A-Za-z0-9_-]{50,}|PMAK-[a-f0-9]{24}-[a-f0-9]{34}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?![A-Za-z0-9_-])/g,
+      valid: mixed,
+    },
+    {
+      label: "API_KEY", // HTTP 헤더의 인증 토큰
+      pattern: /authorization["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?:bearer|basic|token)[ \t]{1,3}(?<value>[A-Za-z0-9._~+/=-]{8,512})/dgi,
+    },
+    {
+      label: "API_KEY", // 문장으로 적은 키. "API 키: ...", "토큰은 ...", "인증키 ...", "Client Secret: ..."
+      pattern:
+        /(?:api[ _-]?(?:key|키)|(?:secret|시크릿|비밀|인증|서비스|service|access|액세스|엑세스)[ _-]?(?:key|키)|client[ _-]?secret|클라이언트[ ]?시크릿|token|토큰)(?:[은는이가을를도]|[ \t]?값[은는이]?)?[ \t]{0,3}[:=]?[ \t]{0,3}["'`]?(?<value>[A-Za-z0-9][A-Za-z0-9_.+/=%-]{14,254}[A-Za-z0-9=])(?![A-Za-z0-9_+/=%([{<$@:\\-])/dgi,
+      valid: keyLike,
+    },
+    {
       label: "URL_PASSWORD",
       pattern: /[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@]{0,256}:(?<value>[^\s/]{1,512})@/dgi,
+      // 문서와 코드의 예시는 비밀번호가 아니다. user:pass@host, <password>, ${DB_PASSWORD}, %s
+      valid: (value) => !/^(?:pass|password|passwd|pwd|<[^<>]+>|\$?\{.+\}|\$[A-Za-z_][A-Za-z0-9_]*|%[sd])$/i.test(value),
+    },
+    {
+      label: "PASSWORD", // DB_PASSWORD=..., "password": "...", 비밀번호: ...
+      pattern:
+        /(?:password|passwd|passphrase|pwd|비밀번호|암호)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?<value>[^\s"',;]{6,128})/dgi,
+      // 비밀번호는 숫자만으로 된 것도 흔하다.
+      valid: (value) => secretLike(value) || /^[0-9]{6,}$/.test(value),
+    },
+    {
+      label: "PASSWORD", // API_KEY=..., client_secret: ..., token = ...
+      pattern:
+        /(?:secret|token|api[_-]?key|access[_-]?key)(?:[_-][A-Za-z0-9_-]{0,20}|[0-9]{0,3})["']?[ \t]{0,3}[:=][ \t]{0,3}["']?(?<value>[^\s"',;]{8,128})/dgi,
+      valid: secretLike,
     },
     {
       label: "EMAIL",
@@ -167,14 +238,21 @@
     },
     {
       label: "RRN",
-      pattern: /(?<![0-9])[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9])/g,
+      pattern: /(?<![0-9])(?<![0-9]\.)[0-9]{6}[- ]?[1-8][0-9]{6}(?![0-9]|\.[0-9])/g, // 소수의 일부는 뺀다.
       valid: validRrn,
       key: digits,
     },
     {
+      label: "PASSPORT",
+      // 영문 한 글자와 숫자는 상품 번호에도 흔하다. 앞에 "여권"이 있을 때만 찾는다.
+      pattern:
+        /(?:여권|passport)(?:[ \t]{0,2}(?:번호|number|no\.?))?[ \t]{0,2}[:：=#-]?[ \t]{0,2}(?<value>[A-Za-z][0-9]{8}|[A-Za-z][0-9]{3}[A-Za-z][0-9]{4})(?![0-9A-Za-z])/dgi,
+      key: (value) => value.toUpperCase(),
+    },
+    {
       label: "CARD",
       pattern:
-        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])/g,
+        /(?<![0-9A-Za-z])(?<![0-9]\.)(?:[2-69][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}\1[0-9]{4}|3[47][0-9]{2}([ -]?)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z]|\.[0-9])/g,
       valid: validCard,
       key: digits,
     },
@@ -208,6 +286,16 @@
       pattern:
         /(?<![0-9A-Za-z-])[0-9]{2,6}(?:-[0-9]{1,8}){1,4}(?=[ (]{0,3}(?:국민|신한|우리|하나|농협|기업|수협|제일|씨티|산업|부산|대구|광주|전북|경남|제주|신협|우체국|새마을금고|카카오뱅크|카카오|토스뱅크|토스|케이뱅크|아이엠뱅크|KB|NH|IBK|SC|KDB|MG))/g,
       valid: validAccount,
+      key: digits,
+    },
+    {
+      label: "DRIVER", // 지역-연도-일련번호-확인번호
+      pattern: /(?<![0-9A-Za-z-])(?:1[1-9]|2[0-8])-[0-9]{2}-[0-9]{6}-[0-9]{2}(?![0-9A-Za-z]|-[0-9])/g,
+      key: digits,
+    },
+    {
+      label: "DRIVER", // 하이픈이 없으면 앞에 "면허"가 있을 때만 찾는다.
+      pattern: /면허[^0-9\n]{0,12}(?<value>(?:1[1-9]|2[0-8])-?[0-9]{2}-?[0-9]{6}-?[0-9]{2})(?![0-9A-Za-z]|-[0-9])/dg,
       key: digits,
     },
     {
@@ -264,12 +352,16 @@
     GITHUB_TOKEN: "GitHub 토큰",
     AWS_KEY: "AWS 액세스 키 ID",
     AWS_SECRET: "AWS 시크릿 액세스 키",
+    API_KEY: "API 키·인증 토큰",
     URL_PASSWORD: "접속 URL의 비밀번호",
+    PASSWORD: "설정의 비밀번호·비밀값",
     EMAIL: "이메일",
     RRN: "주민등록번호·외국인등록번호",
+    PASSPORT: "여권번호",
     CARD: "카드번호",
     BRN: "사업자등록번호",
     ACCOUNT: "계좌번호",
+    DRIVER: "운전면허번호",
     PHONE: "전화번호",
     NAME: "이름",
     ADDRESS: "주소",
@@ -294,7 +386,9 @@
   }
 
   // 민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다. known은 앞에서 이미 이름으로 찾은 말.
-  function find(text, skip = [], words = [], known = []) {
+  // rank는 종류마다 얼마나 엄하게 다루는지(작을수록 엄함)를 돌려준다. 겹치면 엄한 쪽을 남긴다.
+  // 금칙어를 막기로 정했는데 그 말이 든 이메일만 남으면, 이메일을 그대로 보낼 때 금칙어도 함께 나간다.
+  function find(text, skip = [], words = [], known = [], rank = () => 0) {
     const found = [];
     for (const rule of RULES) {
       if (skip.includes(rule.label)) continue;
@@ -335,12 +429,13 @@
         found.push({ label: "WORD", start, end, value, key: value.toLowerCase() });
       }
     }
-    found.sort((a, b) => a.start - b.start || PRIORITY[a.label] - PRIORITY[b.label]);
+    const order = (a, b) => rank(a.label) - rank(b.label) || PRIORITY[a.label] - PRIORITY[b.label];
+    found.sort((a, b) => a.start - b.start || order(a, b));
     const result = [];
     for (const f of found) {
       const last = result[result.length - 1];
       if (!last || f.start >= last.end) result.push(f);
-      else if (PRIORITY[f.label] < PRIORITY[last.label]) result[result.length - 1] = f;
+      else if (order(f, last) < 0) result[result.length - 1] = f;
     }
     return result;
   }
@@ -353,6 +448,8 @@
       this.names = new Map();
       this.originals = new Map(); // 표시(EMAIL_1) → 처음 본 원래 값
       this.reserved = new Set();
+      this.next = new Map(); // 종류별로 다음에 쓸 번호. 값이 많아도 1번부터 다시 세지 않는다.
+      this.rank = undefined; // 겹칠 때 남길 쪽을 정하는 함수. find의 rank.
     }
 
     // 입력에 이미 있는 <EMAIL_1> 같은 표시와 번호가 겹치지 않게 한다.
@@ -363,8 +460,9 @@
     nameOf(finding) {
       const key = `${finding.label}\u0000${finding.key}`;
       if (!this.names.has(key)) {
-        let n = 1;
+        let n = this.next.get(finding.label) || 1;
         while (this.reserved.has(`<${finding.label}_${n}>`)) n += 1;
+        this.next.set(finding.label, n + 1);
         this.names.set(key, `<${finding.label}_${n}>`);
         this.reserved.add(this.names.get(key));
         this.originals.set(this.names.get(key).slice(1, -1), finding.value);
@@ -374,7 +472,7 @@
 
     find(text) {
       const known = [...this.originals].filter(([name]) => name.startsWith("NAME_")).map(([, value]) => value);
-      return find(text, this.skip, this.words, known);
+      return find(text, this.skip, this.words, known, this.rank);
     }
 
     // wants를 주면 그 조건에 맞는 것만 가린다.
@@ -417,7 +515,12 @@
       case "PRIVATE_KEY":
         return "(개인키)";
       case "URL_PASSWORD":
+      case "PASSWORD":
         return `(비밀번호 ${value.length}자)`;
+      case "PASSPORT":
+        return `${value[0].toUpperCase()}****${value.slice(-4).toUpperCase()}`;
+      case "DRIVER":
+        return `${d.slice(0, 2)}-${d.slice(2, 4)}-******-**`;
       case "EMAIL":
         return `${value[0]}***${value.slice(value.indexOf("@"))}`;
       case "RRN":
@@ -437,7 +540,8 @@
       case "ADDRESS":
         return value.slice(0, 2) + " ***"; // 시·도까지만
       default:
-        return `${value.slice(0, 4)}…${value.slice(-4)}`;
+        // 짧은 값은 앞뒤 네 글자만 보여도 거의 다 드러난다.
+        return value.length >= 16 ? `${value.slice(0, 4)}…${value.slice(-4)}` : `(키 ${value.length}자)`;
     }
   }
 
