@@ -249,7 +249,7 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 - **Use it when** you paste logs or code into an AI chatbot, Slack or a GitHub issue, or when you want Claude Code to stop a prompt that contains a secret.
 - **Detects** private keys, JWTs, GitHub tokens, AWS keys, passwords in connection URLs, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked) and Korean mobile numbers.
 - **Consistent placeholders**: the same value always becomes the same placeholder (`<EMAIL_1>`), so masked logs stay readable.
-- **Local only**: no network calls, no dependencies beyond the Python standard library, originals are never stored.
+- **Stays in-house**: detection runs locally and originals are never stored. Only the browser extension, and only when a report address is set, sends partially masked values to your own report server. No dependencies beyond the Python standard library.
 - **Configurable**: `garigae config --expose EMAIL` leaves a kind unmasked; the CLI and the plugin share the setting.
 
 ```console
