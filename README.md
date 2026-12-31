@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" width="440" alt="garigae (가리개)">
-  </picture>
+  <img src="docs/logo.svg" width="640" alt="garigae (가리개): 개인정보는 통과할 수 없다">
 </h1>
 
 <p align="center">
