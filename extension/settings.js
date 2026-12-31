@@ -1,30 +1,79 @@
 // 설정을 읽는다. 사용자의 설정(chrome.storage.local)보다 관리자가 정한 값이 우선한다.
-// 관리자가 정한 값은 브라우저 정책(chrome.storage.managed)이거나,
-// 관리 서버에서 내려받은 확장에 함께 들어 있는 deploy.json이다. 둘 다 있으면 정책이 우선한다.
+// 관리자가 정한 값은 우선순위대로 셋이다.
+//   1. 브라우저 정책(chrome.storage.managed)
+//   2. 관리 서버에서 받은 정책(가릴 종류와 금칙어. background.js가 받아 policy에 넣어 둔다)
+//   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정과 보고 주소. deployed에 넣어 둔다)
 (function (root) {
   "use strict";
-  const KEYS = ["expose", "account", "reportUrl"];
+  const { LABELS } = root.garigae;
+  const KEYS = ["actions", "expose", "words", "account", "reportUrl"];
+  // 가려서 보냄, 물어봄, 막음, 그대로 보냄
+  const ACTIONS = ["mask", "warn", "block", "allow"];
+  const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+  // 관리 서버의 보고 주소면 정책을 받을 주소를, 아니면 null을 돌려준다.
+  function policyUrl(reportUrl) {
+    try {
+      const url = new URL(reportUrl);
+      const match = /^\/report\/([^/]+)$/.exec(url.pathname);
+      return match ? `${url.origin}/policy/${match[1]}` : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 종류마다 할 일. 모르는 값은 안전하게 가린다. 정하지 않았으면 null.
+  function toActions(source) {
+    if (!isObject(source.actions) && !Array.isArray(source.expose)) return null;
+    const actions = isObject(source.actions) ? source.actions : {};
+    const expose = Array.isArray(source.expose) ? source.expose : [];
+    return Object.fromEntries(
+      LABELS.map((label) => {
+        if (label in actions) return [label, ACTIONS.includes(actions[label]) ? actions[label] : "mask"];
+        return [label, expose.includes(label) ? "allow" : "mask"];
+      })
+    );
+  }
+
+  // 서버의 clean_words와 같은 기준으로 거른다.
+  function toWords(value) {
+    const words = new Map();
+    for (const item of Array.isArray(value) ? value : []) {
+      const word = typeof item === "string" ? item.trim() : "";
+      if (word.length >= 2 && word.length <= 50 && !words.has(word.toLowerCase())) words.set(word.toLowerCase(), word);
+    }
+    return [...words.values()].slice(0, 200);
+  }
 
   async function load() {
-    const { deployed, ...local } = await chrome.storage.local.get([...KEYS, "deployed"]);
+    const { deployed, policy, ...local } = await chrome.storage.local.get([...KEYS, "deployed", "policy"]);
     let managed = {};
     try {
       managed = await chrome.storage.managed.get(KEYS);
     } catch (e) {
       // 정책이 없는 브라우저.
     }
-    // background.js가 deploy.json을 읽어 deployed에 넣어 둔다.
-    managed = { ...(deployed && typeof deployed === "object" ? deployed : {}), ...managed };
-    const pick = (key) => (key in managed ? managed[key] : local[key]);
-    const expose = Array.isArray(pick("expose")) ? pick("expose") : [];
+    const fixed = { ...(isObject(deployed) ? deployed : {}), ...managed };
+    const text = (key) => {
+      const value = key in fixed ? fixed[key] : local[key];
+      return typeof value === "string" ? value : "";
+    };
+    const reportUrl = text("reportUrl");
+    // 보고 주소를 바꾸면 예전 서버의 정책은 쓰지 않는다.
+    const server = isObject(policy) && policy.from === policyUrl(reportUrl) ? policy : {};
+    const ruled = toActions(managed) || toActions(server);
+    const companyWords = toWords(managed.words || server.words);
     return {
-      expose: expose.filter((label) => root.garigae.LABELS.includes(label)),
-      account: typeof pick("account") === "string" ? pick("account") : "",
-      reportUrl: typeof pick("reportUrl") === "string" ? pick("reportUrl") : "",
+      actions: ruled || toActions(local) || toActions({ expose: [] }),
+      words: toWords([...companyWords, ...toWords(local.words)]),
+      ownWords: toWords(local.words),
+      companyWords: companyWords.length,
+      account: text("account"),
+      reportUrl,
       // 관리자가 정해서 사용자가 바꿀 수 없는 항목
-      managed: KEYS.filter((key) => key in managed),
+      managed: [...(ruled ? ["actions"] : []), ...["account", "reportUrl"].filter((key) => key in fixed)],
     };
   }
 
-  root.garigaeSettings = { load };
+  root.garigaeSettings = { load, policyUrl, ACTIONS };
 })(globalThis);

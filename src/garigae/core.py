@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from typing import Collection, Dict, List, Set, Tuple
 
-from .rules import LABELS, RULES
+from .rules import LABELS, RULES, WORD, word_pattern
 
 _PLACEHOLDER = re.compile(r"<(?:%s)_[0-9]+>" % "|".join(LABELS))
 
@@ -15,7 +15,7 @@ class Finding:
     key: str
 
 
-def find(text: str, skip: Collection[str] = ()) -> List[Finding]:
+def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> List[Finding]:
     """민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다."""
     found: List[Finding] = []
     for rule in RULES:
@@ -28,6 +28,15 @@ def find(text: str, skip: Collection[str] = ()) -> List[Finding]:
                 continue
             start, end = match.span(group)
             found.append(Finding(rule.label, start, end, rule.key(value)))
+
+    pattern = word_pattern(words) if words and WORD not in skip else None
+    if pattern:
+        # 이미 가린 <EMAIL_1> 안의 글자는 금칙어로 보지 않는다.
+        marks = [m.span() for m in _PLACEHOLDER.finditer(text)]
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if not any(a < end and start < b for a, b in marks):
+                found.append(Finding(WORD, start, end, match.group().lower()))
 
     priority = {label: i for i, label in enumerate(LABELS)}
     found.sort(key=lambda f: (f.start, priority[f.label]))
@@ -43,8 +52,9 @@ def find(text: str, skip: Collection[str] = ()) -> List[Finding]:
 class Masker:
     """같은 값에 같은 번호를 붙인다. 원본 값은 이 객체의 메모리에만 있다."""
 
-    def __init__(self, skip: Collection[str] = ()):
+    def __init__(self, skip: Collection[str] = (), words: Collection[str] = ()):
         self.skip = skip
+        self.words = words
         self.counts: Dict[str, int] = {}
         self._names: Dict[Tuple[str, str], str] = {}
         self._reserved: Set[str] = set()
@@ -64,7 +74,7 @@ class Masker:
         self.reserve(text)
         parts = []
         pos = 0
-        for f in find(text, self.skip):
+        for f in find(text, self.skip, self.words):
             parts += [text[pos : f.start], self._name(f)]
             pos = f.end
             self.counts[f.label] = self.counts.get(f.label, 0) + 1

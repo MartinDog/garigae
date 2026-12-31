@@ -57,6 +57,14 @@ class Detect(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(mask(fill(text)), fill(text))
 
+    def test_words(self):
+        for words, text, expected in self.cases["words"]:
+            with self.subTest(text):
+                once = mask(text, words=words)
+                self.assertEqual(once, expected)
+                self.assertEqual(mask(once, words=words), once)
+        self.assertEqual(mask("가온", words=["가온"], skip=["WORD"]), "가온")
+
     def test_idempotent(self):
         for text, _ in self.cases["mask"]:
             once = mask(fill(text))
@@ -73,7 +81,7 @@ class Mask(unittest.TestCase):
         import time
 
         start = time.monotonic()
-        for chunk in ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN "]:
+        for chunk in ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자"]:
             mask(chunk * (300_000 // len(chunk)))
         self.assertLess(time.monotonic() - start, 20)
 
@@ -142,15 +150,29 @@ class Config(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_expose_mask_reset(self):
-        self.assertEqual(config.load(), [])
+        self.assertEqual(config.load().expose, [])
         _, out, _ = self.run_main("config", "--expose", "phone,email")
-        self.assertEqual(config.load(), ["EMAIL", "PHONE"])
+        self.assertEqual(config.load().expose, ["EMAIL", "PHONE"])
         self.assertRegex(out, r"EMAIL +노출")
         self.assertRegex(out, r"RRN +가림")
         self.run_main("config", "--mask", "EMAIL")
-        self.assertEqual(config.load(), ["PHONE"])
+        self.assertEqual(config.load().expose, ["PHONE"])
         self.run_main("config", "--reset")
-        self.assertEqual(config.load(), [])
+        self.assertEqual(config.load().expose, [])
+
+    def test_words(self):
+        _, out, _ = self.run_main("config", "--word", " 프로젝트 가온 ", "--word", "Apollo", "--word", "apollo")
+        self.assertEqual(config.load().words, ["프로젝트 가온", "Apollo"])
+        self.assertIn("금칙어 2개", out)
+        self.assertNotIn("가온", out)  # 금칙어 자체가 비밀일 수 있다
+        r = Cli.run_cli(self, data="프로젝트 가온 APOLLO".encode())
+        self.assertEqual(r.stdout.decode(), "<WORD_1> <WORD_2>")
+        self.run_main("config", "--expose", "EMAIL", "--unword", "APOLLO")
+        self.assertEqual(config.load(), (["EMAIL"], ["프로젝트 가온"]))
+        self.run_main("config", "--reset")
+        self.assertEqual(config.load(), ([], ["프로젝트 가온"]))
+        with self.assertRaises(SystemExit):
+            self.run_main("config", "--word", "가")
 
     def test_cli_uses_config_and_says_so(self):
         config.save(["EMAIL"])
@@ -160,7 +182,7 @@ class Config(unittest.TestCase):
 
     def test_broken_config_is_an_error(self):
         config.path().parent.mkdir(parents=True, exist_ok=True)
-        for bad in ["{", '{"expose": ["NOPE"]}', '["EMAIL"]']:
+        for bad in ["{", '{"expose": ["NOPE"]}', '["EMAIL"]', '{"words": ["가"]}', '{"words": [1]}']:
             config.path().write_text(bad)
             with self.subTest(bad):
                 code, _, err = self.run_main("--check", os.devnull)
@@ -195,6 +217,8 @@ class Hook(unittest.TestCase):
     def test_config_applies(self):
         config.save(["EMAIL"])
         self.assertIsNone(hook.respond("a@x.com"))
+        config.save(["EMAIL"], ["가온"])
+        self.assertIn("<WORD_1> 일정", hook.respond("가온 일정")["reason"])
 
     def test_broken_config_masks_everything(self):
         config.path().parent.mkdir(parents=True, exist_ok=True)

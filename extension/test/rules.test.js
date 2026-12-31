@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { LABELS, Masker, find, hint } = require("../rules.js");
+const { LABELS, NAMES, Masker, find, hint } = require("../rules.js");
 
 // 가짜 값. GitHub 푸시 보호에 걸리지 않도록 조립해서 만든다.
 const PEM = "-----BEGIN RSA PRIVATE" + " KEY-----\nMIIabc\n-----END RSA PRIVATE" + " KEY-----";
@@ -30,6 +30,31 @@ test("Python 구현과 같은 케이스를 통과한다", () => {
   }
 });
 
+test("금칙어도 Python 구현과 같은 케이스를 통과한다", () => {
+  for (const [words, input, expected] of cases.words) {
+    const once = new Masker([], words).mask(input);
+    assert.strictEqual(once, expected, input);
+    assert.strictEqual(new Masker([], words).mask(once), once);
+  }
+  assert.strictEqual(new Masker(["WORD"], ["가온"]).mask("가온"), "가온");
+});
+
+test("가린 표시를 원래 값으로 되돌린다", () => {
+  const masker = new Masker([], ["가온"]);
+  const text = "kim@example.com 010-1234-5678 가온 KIM@example.com";
+  assert.strictEqual(masker.mask(text), "<EMAIL_1> <PHONE_1> <WORD_1> <EMAIL_1>");
+  // 답변에서 꺾쇠가 사라져도 되돌리고, 이 대화에서 가리지 않은 번호는 그대로 둔다.
+  assert.strictEqual(
+    masker.restore("안녕 <EMAIL_1>, EMAIL_1과 PHONE_1, <PHONE_2> MY_EMAIL_1 EMAIL_10"),
+    "안녕 kim@example.com, kim@example.com과 010-1234-5678, <PHONE_2> MY_EMAIL_1 EMAIL_10"
+  );
+  assert.strictEqual(new Masker().restore("<EMAIL_1>"), "<EMAIL_1>");
+});
+
+test("조건에 맞는 것만 가린다", () => {
+  assert.strictEqual(new Masker().mask("a@x.com 010-1234-5678", (f) => f.label === "PHONE"), "a@x.com <PHONE_1>");
+});
+
 test("다시 가려도 결과가 같다", () => {
   for (const [input] of cases.mask) {
     const once = new Masker().mask(fill(input));
@@ -53,9 +78,13 @@ test("보고용 값은 일부만 보인다", () => {
     EMAIL: "kim@example.com",
     RRN: "900101-1234567",
     CARD: "4111 1111 1111 1111",
+    BRN: "123-45-67891",
+    ACCOUNT: "110-123-456789",
     PHONE: "+82 10-1234-5678",
+    WORD: "프로젝트 가온",
   };
   assert.deepStrictEqual(Object.keys(samples), LABELS);
+  assert.deepStrictEqual(Object.keys(NAMES), LABELS);
   for (const [label, value] of Object.entries(samples)) {
     const shown = hint(label, value);
     assert.ok(!shown.includes(value), label);
@@ -65,12 +94,15 @@ test("보고용 값은 일부만 보인다", () => {
   assert.strictEqual(hint("RRN", "900101-1234567"), "900101-1******");
   assert.strictEqual(hint("CARD", "4111 1111 1111 1111"), "4111-****-****-1111");
   assert.strictEqual(hint("PHONE", "+82 10-1234-5678"), "010-****-5678");
+  assert.strictEqual(hint("BRN", "123-45-67891"), "123-**-*****");
+  assert.strictEqual(hint("ACCOUNT", "110-123-456789"), "****6789");
+  assert.strictEqual(hint("WORD", "프로젝트 가온"), "프******");
   assert.strictEqual(hint("AWS_KEY", TOKENS.AWS), "AKIA…EFGH");
 });
 
 test("큰 입력도 빠르게 처리한다", () => {
   const start = Date.now();
-  for (const chunk of ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN "]) {
+  for (const chunk of ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자"]) {
     new Masker().mask(chunk.repeat(Math.floor(300000 / chunk.length)));
   }
   assert.ok(Date.now() - start < 20000);

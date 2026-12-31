@@ -11,15 +11,24 @@
       input[type="text"], input[type="url"] { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
       .note { color: #6b7280; font-size: 13px; }
       .locked { color: #b42318; font-size: 13px; }
+      .kind { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      select, textarea { font: inherit; padding: 4px 6px; }
+      textarea { width: 100%; box-sizing: border-box; min-height: 90px; padding: 8px; }
+      .error { color: #b42318; }
       button { margin-top: 20px; padding: 8px 20px; font: inherit; }
     </style>
   </head>
   <body>
     <h1>garigae 설정</h1>
     <form id="form">
-      <h2>가릴 종류 <span class="locked" data-locked="expose" hidden>(관리자가 정함)</span></h2>
-      <p class="note">체크한 종류를 가립니다. 체크를 풀면 그대로 보냅니다.</p>
+      <h2>종류별로 할 일 <span class="locked" data-locked="actions" hidden>(관리자가 정함)</span></h2>
+      <p class="note">가리기: 표시로 바꿔서 보냅니다. 물어보기: 보낼 때 가릴지 묻습니다. 막기: 지우기 전에는 보내지 않습니다. 그대로: 검사하지 않습니다.</p>
       <div id="kinds"></div>
+
+      <h2>금칙어</h2>
+      <p class="note">프로젝트 이름, 거래처 이름처럼 밖으로 나가면 안 되는 말을 한 줄에 하나씩 적습니다. 2자에서 50자까지, 200개까지 넣을 수 있습니다.</p>
+      <textarea id="words" aria-label="금칙어"></textarea>
+      <p class="note" id="company" hidden></p>
 
       <h2>보고 <span class="locked" data-locked="reportUrl" hidden>(관리자가 정함)</span></h2>
       <label>계정 <span class="locked" data-locked="account" hidden>(관리자가 정함)</span>

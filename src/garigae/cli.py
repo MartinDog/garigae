@@ -5,7 +5,7 @@ from typing import List, Optional, Tuple
 
 from . import __version__, clipboard, config, hook
 from .core import Masker, find
-from .rules import LABELS
+from .rules import LABELS, clean_words
 
 
 def _decode(data: bytes) -> Tuple[str, str]:
@@ -64,21 +64,32 @@ def _config(argv: List[str]) -> int:
                    help="가리지 않고 노출할 종류")
     p.add_argument("--mask", type=_labels, default=[], metavar="종류,...",
                    help="다시 가릴 종류")
-    p.add_argument("--reset", action="store_true", help="모든 종류를 가림 (기본값)")
+    p.add_argument("--word", action="append", default=[], metavar="말",
+                   help="금칙어를 더함. 프로젝트 이름, 거래처 이름처럼 나가면 안 되는 말")
+    p.add_argument("--unword", action="append", default=[], metavar="말", help="금칙어를 뺌")
+    p.add_argument("--reset", action="store_true", help="모든 종류를 가림 (기본값). 금칙어는 그대로 둠")
     args = p.parse_args(argv)
 
-    expose = set() if args.reset else set(config.load())
-    expose = (expose | set(args.expose)) - set(args.mask)
-    if args.reset or args.expose or args.mask:
-        config.save(expose)
+    saved = config.load()
+    expose = (set() if args.reset else set(saved.expose)) | set(args.expose)
+    expose -= set(args.mask)
+    removed = {word.strip().lower() for word in args.unword}
+    try:
+        words = [w for w in clean_words(saved.words + args.word) if w.lower() not in removed]
+    except ValueError as e:
+        p.error(str(e))
+    if args.reset or args.expose or args.mask or args.word or args.unword:
+        config.save(expose, words)
     print(f"설정 파일: {config.path()}")
     for label in LABELS:
         print(f"  {label:<13} {'노출' if label in expose else '가림'}")
+    # 금칙어 자체가 비밀일 수 있다. 화면이나 AI의 대화에 남지 않게 개수만 보여 준다.
+    print(f"금칙어 {len(words)}개" + (" (설정 파일에서 볼 수 있습니다)" if words else ""))
     return 0
 
 
-def _check(name: str, text: str, skip: List[str]) -> bool:
-    findings = find(text, skip)
+def _check(name: str, text: str, skip: List[str], words: List[str]) -> bool:
+    findings = find(text, skip, words)
     line = 1
     pos = 0
     for f in findings:
@@ -104,13 +115,13 @@ def _run(argv: List[str]) -> int:
     if args.clip and args.files:
         parser.error("--clip과 FILE은 함께 쓸 수 없습니다.")
 
-    exposed = config.load()
+    exposed, words = config.load()
     skip = args.skip + exposed
-    masker = Masker(skip)
+    masker = Masker(skip, words)
     if args.clip:
         text = clipboard.read()
         if args.check:
-            return int(_check("clipboard", text, skip))
+            return int(_check("clipboard", text, skip, words))
         masked = masker.mask(text)
         if masked != text:
             clipboard.write(masked)
@@ -120,7 +131,7 @@ def _run(argv: List[str]) -> int:
         inputs = [(path, *_read(path)) for path in paths]
         if args.check:
             hits = [
-                _check("stdin" if path == "-" else path, text, skip)
+                _check("stdin" if path == "-" else path, text, skip, words)
                 for path, text, _ in inputs
             ]
             return int(any(hits))

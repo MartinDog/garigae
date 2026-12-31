@@ -2,25 +2,84 @@
 // 사이트마다 다른 화면 구조에 기대지 않도록 붙여넣기, Enter, 버튼 클릭, 폼 제출을 문서 전체에서 가로챈다.
 (() => {
   "use strict";
-  const { Masker, find, hint } = globalThis.garigae;
+  const { Masker, NAMES, hint } = globalThis.garigae;
+  const ui = globalThis.garigaeUi;
 
   const EDITOR = 'textarea, [contenteditable]:not([contenteditable="false"])';
   const BUTTON = 'button, [role="button"], input[type="submit"]';
   const MAX_STEPS = 200;
 
-  // 설정을 읽기 전에는 모든 종류를 가린다.
-  const masker = new Masker([]);
+  const PASTED = "가려서 붙여넣었습니다.";
+  const POLICY_EVERY = 10 * 60 * 1000;
+
+  let actions = {}; // 종류마다 할 일. 설정을 읽기 전에는 모든 종류를 가린다.
+  let words = [];
   let busy = false; // 가리는 중에는 전송을 막는다.
   let ours = false; // 우리가 만든 붙여넣기 이벤트는 다시 검사하지 않는다.
+  const approved = new Set(); // 물어봤을 때 "그대로 두기"를 고른 값. 이 탭에서만 기억한다.
+
+  const actionOf = (f) => actions[f.label] || "mask";
+  const idOf = (f) => `${f.label}\u0000${f.key}`;
+  const BLOCKED = (findings) => `회사 정책에 따라 보낼 수 없는 내용입니다. (${summary(findings)})`;
 
   const refresh = () =>
     globalThis.garigaeSettings.load().then((s) => {
-      masker.skip = s.expose;
+      actions = s.actions;
+      words = s.words;
     });
   refresh();
   chrome.storage.onChanged.addListener(refresh);
 
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  // 관리 서버의 정책이 바뀌었는지 가끔 확인하게 한다.
+  const askPolicy = () => {
+    try {
+      chrome.runtime.sendMessage({ type: "policy" }).catch(() => {});
+    } catch (e) {
+      // 확장을 새로 고치면 이 스크립트는 연결이 끊긴다.
+    }
+  };
+  if (window === window.top) {
+    askPolicy();
+    setInterval(askPolicy, POLICY_EVERY);
+  }
+
+  // ── 대화마다 따로 번호 매기기 ───────────────────────────────
+
+  // 다른 대화의 <PHONE_1>은 다른 값일 수 있다. 섞이면 엉뚱한 원래 값을 보여 주게 되므로 주소마다 나눈다.
+  const maskers = new Map();
+  let path = location.pathname;
+  let sentAt = -Infinity;
+  // 대화의 주소에는 /c/6f1e2a3b-... 처럼 긴 번호가 들어 있다.
+  const isTalk = (p) => /\/(?=[^/]*[0-9])[A-Za-z0-9_-]{8,}(?:\/|$)/.test(p);
+
+  function masker() {
+    if (location.pathname !== path) {
+      const before = path;
+      path = location.pathname;
+      // 새 대화에서 첫 글을 보내면 주소가 대화의 주소로 바뀐다. 같은 대화이므로 이어서 쓴다.
+      const started = !isTalk(before) && isTalk(path) && Date.now() - sentAt < 15000;
+      if (started && maskers.has(before) && !maskers.has(path)) {
+        maskers.set(path, maskers.get(before));
+        maskers.delete(before);
+      }
+      sentAt = -Infinity;
+    }
+    if (!maskers.has(path)) maskers.set(path, new Masker());
+    const current = maskers.get(path);
+    current.skip = Object.keys(actions).filter((label) => actions[label] === "allow");
+    current.words = words;
+    return current;
+  }
+  setInterval(masker, 500); // 주소가 바뀐 때를 놓치지 않는다.
+
+  // 예전에 가린 대화를 다시 열었을 때, 화면에 이미 있는 번호를 다른 값에 붙이지 않게 한다.
+  const reservePage = () => document.body && masker().reserve(document.body.textContent);
+
+  // 처리해야 할 것. 사용자가 그대로 두기로 한 값은 뺀다.
+  const pending = (text) =>
+    masker().find(text).filter((f) => !(actionOf(f) === "warn" && approved.has(idOf(f))));
+
+  const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // ── 입력창 읽기 ──────────────────────────────────────────────
 
@@ -58,8 +117,6 @@
     return { text, select };
   }
 
-  const dirty = (el) => find(read(el).text, masker.skip).length > 0;
-
   function editors(event) {
     const set = new Set(document.querySelectorAll(EDITOR));
     // 섀도 DOM 안의 입력창은 querySelectorAll로 찾지 못하므로 이벤트가 난 곳도 본다.
@@ -74,53 +131,46 @@
   // 사람이 입력한 것처럼 넣어야 사이트의 편집기가 바뀐 내용을 자기 상태에 반영한다.
   const insert = (el, text) => el.ownerDocument.execCommand("insertText", false, text);
 
+  const focused = (el) => el.getRootNode().activeElement === el;
+
   // 입력창의 민감정보를 하나씩 표시로 바꾼다. 끝까지 가렸으면 가린 내역을, 실패하면 null을 돌려준다.
-  async function maskEditor(el) {
+  async function maskEditor(el, wants) {
     const done = [];
+    let retried = false;
+    const m = masker();
+    reservePage();
     for (let step = 0; step < MAX_STEPS; step += 1) {
       const { text, select } = read(el);
-      masker.reserve(text);
-      const [f] = find(text, masker.skip);
+      m.reserve(text);
+      const f = pending(text).find(wants);
       if (!f) return done;
-      el.focus();
+      if (!focused(el)) {
+        el.focus();
+        await tick(50); // 초점을 되찾은 편집기는 자기 선택 영역을 되살린 뒤에야 입력을 받는다.
+      }
       select(f.start, f.end);
       await tick(); // 편집기가 바뀐 선택 영역을 알아차릴 시간을 준다.
-      insert(el, masker.nameOf(f));
+      insert(el, m.nameOf(f));
       await tick(); // 편집기가 화면을 다시 그릴 시간을 준다.
-      if (read(el).text === text) return null; // 바뀌지 않았다.
+      if (read(el).text === text) {
+        if (retried) return null; // 두 번 해도 바뀌지 않았다.
+        retried = true;
+        await tick(100);
+        continue;
+      }
+      retried = false;
       done.push(f);
     }
     return null;
   }
 
-  // ── 알림 ────────────────────────────────────────────────────
-
-  let toastTimer;
-  function toast(message, warn) {
-    let host = document.getElementById("garigae-toast");
-    if (!host) {
-      host = document.createElement("div");
-      host.id = "garigae-toast";
-      host.attachShadow({ mode: "open" }).innerHTML =
-        '<div role="status" aria-live="assertive" style="position:fixed;z-index:2147483647;' +
-        "right:16px;bottom:16px;max-width:360px;padding:12px 14px;border-radius:8px;" +
-        "font:14px/1.5 system-ui,sans-serif;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.3);" +
-        'white-space:pre-line"></div>';
-      document.documentElement.appendChild(host);
-    }
-    const box = host.shadowRoot.firstChild;
-    box.style.background = warn ? "#b42318" : "#1f2937";
-    box.textContent = message;
-    host.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (host.hidden = true), warn ? 12000 : 7000);
-  }
+  // ── 보고 ────────────────────────────────────────────────────
 
   function summary(findings) {
     const counts = {};
     for (const f of findings) counts[f.label] = (counts[f.label] || 0) + 1;
     return Object.entries(counts)
-      .map(([label, n]) => `${label} ${n}`)
+      .map(([label, n]) => `${NAMES[label]} ${n}`)
       .join(", ");
   }
 
@@ -135,30 +185,68 @@
       .catch(() => {});
   }
 
+  // 막힌 사람은 여러 번 눌러 본다. 같은 값은 10분에 한 번만 보고한다.
+  const reported = new Map();
+  function reportOnce(findings) {
+    const now = Date.now();
+    const fresh = findings.filter((f) => now - (reported.get(idOf(f)) || -Infinity) > 600000);
+    for (const f of fresh) reported.set(idOf(f), now);
+    report(fresh);
+  }
+
   // ── 가로채기 ────────────────────────────────────────────────
 
-  async function clean(targets, done, verb) {
-    busy = true;
+  // 입력창의 민감정보를 정책대로 처리한다. done은 붙여넣으면서 이미 가린 것.
+  // 막을 것이 있으면 막고, 물어볼 것이 있으면 물어본다. 어느 쪽이든 전송은 사용자가 다시 한다.
+  async function handle(targets, done, verb) {
     let failed = false;
-    try {
-      for (const el of targets) {
-        const result = await maskEditor(el);
-        if (result) done.push(...result);
-        else failed = true;
+    async function maskAll(wants) {
+      busy = true;
+      try {
+        for (const el of targets) {
+          const result = await maskEditor(el, wants);
+          if (result) done.push(...result);
+          else failed = true;
+        }
+      } catch (e) {
+        failed = true;
+      } finally {
+        busy = false;
       }
-    } catch (e) {
-      failed = true;
-    } finally {
-      busy = false;
+    }
+    const left = (action) => targets.flatMap((el) => pending(read(el).text)).filter((f) => actionOf(f) === action);
+
+    await maskAll((f) => actionOf(f) === "mask");
+    const blocked = left("block");
+    const warned = blocked.length || verb === PASTED ? [] : left("warn");
+    if (blocked.length) {
+      reportOnce(blocked);
+    } else if (warned.length && !failed) {
+      const choice = await ui.ask(
+        "민감정보가 들어 있습니다",
+        [`${summary(warned)}: ${[...new Set(warned.map((f) => hint(f.label, f.value)))].slice(0, 5).join(", ")}`,
+          "가리고 보내는 것을 권합니다. 고른 뒤에 다시 보내세요."],
+        [["mask", "가리기"], ["keep", "그대로 두기"], [null, "취소"]]
+      );
+      if (choice === "mask") {
+        await maskAll((f) => actionOf(f) === "warn");
+      } else if (choice === "keep") {
+        for (const f of warned) approved.add(idOf(f));
+        report(warned);
+      }
     }
     report(done);
+
+    const masked = done.length ? `민감정보 ${done.length}개(${summary(done)})를 ${verb}` : "";
     if (failed) {
-      toast(
+      ui.toast(
         "garigae: 민감정보를 자동으로 가리지 못했습니다.\n직접 지운 뒤 보내세요. 지우기 전에는 전송을 막습니다.",
         true
       );
-    } else if (done.length) {
-      toast(`garigae: 민감정보 ${done.length}개(${summary(done)})를 ${verb}`);
+    } else if (blocked.length) {
+      ui.toast(`garigae: ${BLOCKED(blocked)}\n지운 뒤에 보내세요.`, true);
+    } else if (masked) {
+      ui.toast(`garigae: ${masked}`);
     }
   }
 
@@ -167,27 +255,41 @@
     event.stopImmediatePropagation();
   }
 
-  // 보내려는 순간: 입력창에 민감정보가 남아 있으면 전송을 막고 가린다.
+  // 보내려는 순간: 입력창에 민감정보가 남아 있으면 전송을 막고 정책대로 처리한다.
   function onSubmit(event) {
+    if (ui.owns(event)) return;
     if (busy) return stop(event);
-    const targets = editors(event).filter(dirty);
-    if (!targets.length) return;
+    const all = editors(event);
+    const targets = all.filter((el) => pending(read(el).text).length > 0);
+    if (!targets.length) {
+      if (all.some((el) => read(el).text.trim())) sentAt = Date.now();
+      return;
+    }
     stop(event);
-    clean(targets, [], "가렸습니다.\n확인한 뒤 다시 보내세요.");
+    handle(targets, [], "가렸습니다.\n확인한 뒤 다시 보내세요.");
   }
 
-  // 붙여넣는 순간: 가린 글을 대신 붙여넣는다.
+  // 붙여넣는 순간: 막을 것이 있으면 붙여넣지 않고, 가릴 것이 있으면 가린 글을 대신 붙여넣는다.
+  // 물어볼 것은 그대로 두었다가 보낼 때 묻는다.
   function onPaste(event) {
     if (ours) return;
     const origin = event.composedPath()[0];
     const el = origin instanceof Element ? origin.closest(EDITOR) : null;
     const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
     if (!el || !text) return;
-    masker.reserve(text);
-    const found = find(text, masker.skip);
-    if (!found.length) return;
+    const found = masker().find(text);
+    const blocked = found.filter((f) => actionOf(f) === "block");
+    if (blocked.length) {
+      stop(event);
+      reportOnce(blocked);
+      return ui.toast(`garigae: ${BLOCKED(blocked)}\n붙여넣지 않았습니다.`, true);
+    }
+    const wants = (f) => actionOf(f) === "mask";
+    const done = found.filter(wants);
+    if (!done.length) return;
     stop(event);
-    const masked = masker.mask(text);
+    reservePage();
+    const masked = masker().mask(text, wants);
 
     let handled = false;
     if (!el.matches("textarea")) {
@@ -205,7 +307,7 @@
     }
     if (!handled) insert(el, masked);
     // 편집기가 다르게 처리했을 때를 대비해 한 번 더 확인한다.
-    tick().then(() => clean([el], found, "가려서 붙여넣었습니다."));
+    tick().then(() => handle([el], done, PASTED));
   }
 
   window.addEventListener("paste", onPaste, true);
@@ -228,4 +330,6 @@
     },
     true
   );
+
+  globalThis.garigaeRestore.start(masker, () => busy);
 })();

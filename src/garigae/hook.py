@@ -30,12 +30,12 @@ def respond(prompt: str) -> Optional[dict]:
     """막아야 하면 훅 응답을, 그대로 보내도 되면 None을 돌려준다."""
     note = ""
     try:
-        expose = config.load()
+        expose, words = config.load()
     except config.ConfigError as e:
-        expose = []
-        note = f"\n({e} 이번에는 모든 종류를 가렸습니다.)"
+        expose, words = [], []
+        note = f"\n({e} 이번에는 모든 종류를 가렸습니다. 금칙어는 찾지 못합니다.)"
 
-    masker = Masker(expose)
+    masker = Masker(expose, words)
     masked = masker.mask(prompt)
     if not masker.counts:
         return None

@@ -1,11 +1,67 @@
 {
   "type": "object",
   "properties": {
+    "actions": {
+      "title": "종류별로 할 일",
+      "description": "mask(가리기), warn(물어보기), block(막기), allow(그대로) 중에서 고릅니다. 적지 않은 종류는 가립니다.",
+      "type": "object",
+      "properties": {
+        "PRIVATE_KEY": {
+          "type": "string"
+        },
+        "JWT": {
+          "type": "string"
+        },
+        "GITHUB_TOKEN": {
+          "type": "string"
+        },
+        "AWS_KEY": {
+          "type": "string"
+        },
+        "AWS_SECRET": {
+          "type": "string"
+        },
+        "URL_PASSWORD": {
+          "type": "string"
+        },
+        "EMAIL": {
+          "type": "string"
+        },
+        "RRN": {
+          "type": "string"
+        },
+        "CARD": {
+          "type": "string"
+        },
+        "BRN": {
+          "type": "string"
+        },
+        "ACCOUNT": {
+          "type": "string"
+        },
+        "PHONE": {
+          "type": "string"
+        },
+        "WORD": {
+          "type": "string"
+        }
+      }
+    },
+    "words": {
+      "title": "금칙어",
+      "description": "밖으로 나가면 안 되는 말입니다. 2자에서 50자까지, 200개까지 넣을 수 있습니다.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "expose": {
       "title": "가리지 않고 노출할 종류",
-      "description": "PRIVATE_KEY, JWT, GITHUB_TOKEN, AWS_KEY, AWS_SECRET, URL_PASSWORD, EMAIL, RRN, CARD, PHONE 중에서 고릅니다. 비우면 모두 가립니다.",
+      "description": "예전 설정입니다. actions에서 allow로 정한 것과 같습니다.",
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "account": {
       "title": "계정",

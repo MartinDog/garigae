@@ -1,34 +1,26 @@
 "use strict";
 
-const NAMES = {
-  PRIVATE_KEY: "개인키",
-  JWT: "JWT",
-  GITHUB_TOKEN: "GitHub 토큰",
-  AWS_KEY: "AWS 액세스 키 ID",
-  AWS_SECRET: "AWS 시크릿 액세스 키",
-  URL_PASSWORD: "접속 URL의 비밀번호",
-  EMAIL: "이메일",
-  RRN: "주민등록번호·외국인등록번호",
-  CARD: "카드번호",
-  PHONE: "휴대폰 번호",
-};
-
+const ACTION_NAMES = { mask: "가리기", warn: "물어보기", block: "막기", allow: "그대로" };
 const $ = (id) => document.getElementById(id);
 
 async function show() {
   const settings = await garigaeSettings.load();
   $("kinds").replaceChildren(
     ...garigae.LABELS.map((label) => {
+      const select = document.createElement("select");
+      select.dataset.kind = label;
+      select.append(...garigaeSettings.ACTIONS.map((action) => new Option(ACTION_NAMES[action], action)));
+      select.value = settings.actions[label];
+      select.disabled = settings.managed.includes("actions");
       const row = document.createElement("label");
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.value = label;
-      box.checked = !settings.expose.includes(label);
-      box.disabled = settings.managed.includes("expose");
-      row.append(box, ` ${NAMES[label]}`);
+      row.className = "kind";
+      row.append(garigae.NAMES[label], select);
       return row;
     })
   );
+  $("words").value = settings.ownWords.join("\n");
+  $("company").hidden = !settings.companyWords;
+  $("company").textContent = `회사에서 정한 금칙어 ${settings.companyWords}개도 함께 찾습니다.`;
   for (const key of ["account", "reportUrl"]) {
     $(key).value = settings[key];
     $(key).disabled = settings.managed.includes(key);
@@ -40,13 +32,23 @@ async function show() {
 
 $("form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  await chrome.storage.local.set({
-    expose: [...document.querySelectorAll("#kinds input:not(:checked)")].map((box) => box.value),
+  const values = {
+    words: $("words").value.split("\n").map((word) => word.trim()).filter(Boolean),
     account: $("account").value.trim(),
     reportUrl: $("reportUrl").value.trim(),
-  });
-  $("saved").textContent = "저장했습니다.";
+  };
+  const { managed } = await garigaeSettings.load();
+  if (!managed.includes("actions")) {
+    values.actions = Object.fromEntries(
+      [...document.querySelectorAll("[data-kind]")].map((select) => [select.dataset.kind, select.value])
+    );
+  }
+  await chrome.storage.local.set(values);
   await show();
+  // 너무 짧거나 길거나 많은 금칙어는 빠진다. 빠졌으면 알려 준다.
+  const asked = new Set(values.words.map((word) => word.toLowerCase())).size;
+  const kept = $("words").value.split("\n").filter(Boolean).length;
+  $("saved").textContent = "저장했습니다." + (kept < asked ? ` 길이나 개수가 맞지 않는 금칙어 ${asked - kept}개는 뺐습니다.` : "");
 });
 
 show();

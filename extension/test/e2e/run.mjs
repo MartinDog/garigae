@@ -140,7 +140,7 @@ const tests = {
   },
 
   async "노출로 설정한 종류는 가리지 않는다"(kind) {
-    await configure({ expose: ["EMAIL"] });
+    await configure({ actions: { EMAIL: "allow" } });
     const { page, state } = await open(kind);
     await page.waitForTimeout(200);
     await page.keyboard.type("메일 kim@example.com 번호 010-1234-5678");
@@ -148,13 +148,136 @@ const tests = {
     assert.strictEqual((await state()).text, "메일 kim@example.com 번호 <PHONE_1>");
     await page.keyboard.press("Enter");
     assert.deepStrictEqual((await state()).sent, ["메일 kim@example.com 번호 <PHONE_1>"]);
-    await configure({ expose: [] });
+    await configure({ actions: {} });
+  },
+
+  async "막기로 정한 종류는 지우기 전까지 보내지 않는다"(kind) {
+    reports.length = 0;
+    await configure({ actions: { PHONE: "block" }, account: "kim", reportUrl });
+    const { page, state } = await open(kind);
+    await page.waitForTimeout(200);
+    await page.keyboard.type("번호 010-1234-5678");
+    for (let i = 0; i < 3; i += 1) {
+      await page.keyboard.press("Enter");
+      const s = await state();
+      assert.deepStrictEqual(s.sent, []);
+      assert.strictEqual(s.text, "번호 010-1234-5678", "내용은 고치지 않는다");
+    }
+    assert.strictEqual(reports.length, 1, "여러 번 눌러도 보고는 한 번");
+    for (let i = 0; i < 13; i += 1) await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual((await state()).sent, ["번호"]);
+
+    await page.evaluate(() => navigator.clipboard.writeText("붙여넣기 010-1234-5678"));
+    await page.keyboard.press("Control+V");
+    assert.ok(!(await state()).text.includes("010-1234"), "붙여넣기도 막는다");
+    await configure({ actions: {}, account: "", reportUrl: "" });
+  },
+
+  async "물어보기로 정한 종류는 고른 대로 한다"(kind) {
+    reports.length = 0;
+    await configure({ actions: { PHONE: "warn" }, words: ["프로젝트 가온"], account: "kim", reportUrl });
+    const { page, state } = await open(kind);
+    await page.waitForTimeout(200);
+    await page.keyboard.type("프로젝트 가온 010-1234-5678");
+    await page.keyboard.press("Enter");
+    let s = await state();
+    assert.deepStrictEqual(s.sent, []);
+    assert.strictEqual(s.text, "<WORD_1> 010-1234-5678", "가릴 것은 바로 가린다");
+    await page.keyboard.press("Escape"); // 취소
+    assert.strictEqual((await state()).text, "<WORD_1> 010-1234-5678");
+    await page.locator('textarea, [contenteditable="true"]').first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Enter"); // 첫 단추: 가리기
+    s = await state();
+    assert.strictEqual(s.text, "<WORD_1> <PHONE_1>");
+    assert.deepStrictEqual(s.sent, []);
+
+    await page.locator('textarea, [contenteditable="true"]').first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" 010-9999-8888");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Tab"); // 둘째 단추: 그대로 두기
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    assert.deepStrictEqual((await state()).sent, [], "고른 것만으로 보내지는 않는다");
+    await page.locator('textarea, [contenteditable="true"]').first().click();
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual((await state()).sent, ["<WORD_1> <PHONE_1> 010-9999-8888"]);
+    const values = reports.flatMap((r) => JSON.parse(r).findings.map((f) => f.value));
+    assert.deepStrictEqual(values, ["프******", "010-****-5678", "010-****-8888"]);
+    await configure({ actions: {}, words: [], account: "", reportUrl: "" });
+  },
+
+  async "답변의 표시를 원래 값으로 복사한다"(kind) {
+    const { page, state } = await open(kind);
+    await page.keyboard.type("번호 010-1234-5678");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Enter");
+    let s = await state();
+    assert.deepStrictEqual(s.sent, ["번호 <PHONE_1>"], JSON.stringify(s));
+    // 새 대화의 첫 전송 뒤에 주소가 바뀌어도 이어진다.
+    await page.evaluate(() => {
+      history.pushState({}, "", "/c/6f1e2a3b-1111");
+      const p = Object.assign(document.createElement("p"), { id: "answer", textContent: "연락처는 <PHONE_1>, PHONE_1 그리고 <PHONE_9>" });
+      document.body.prepend(p);
+    });
+    await page.waitForTimeout(700);
+    const copy = async () => {
+      await page.evaluate(() => navigator.clipboard.writeText("그대로"));
+      await page.evaluate(() => getSelection().selectAllChildren(document.getElementById("answer")));
+      await page.waitForTimeout(350);
+      const bar = await page.evaluate(() => Boolean(document.getElementById("garigae-bar")));
+      if (bar) {
+        const box = await page.locator("#answer").boundingBox();
+        const y = box.y - 20 > 0 ? box.y - 20 : box.y + box.height + 20;
+        await page.mouse.click(box.x + 20, y);
+        await page.waitForTimeout(150);
+      }
+      return [bar, await page.evaluate(() => navigator.clipboard.readText())];
+    };
+    assert.deepStrictEqual(await copy(), [true, "연락처는 010-1234-5678, 010-1234-5678 그리고 <PHONE_9>"]);
+
+    // 표시 위에 마우스를 올리면 말풍선이 뜨고, 사이트의 스크립트는 그 값을 읽지 못한다.
+    const at = await page.evaluate(() => {
+      const r = document.createRange();
+      const node = document.getElementById("answer").firstChild;
+      r.setStart(node, 5);
+      r.setEnd(node, 14);
+      const b = r.getBoundingClientRect();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.waitForTimeout(200);
+    const seen = await page.evaluate(() => {
+      const tip = document.getElementById("garigae-tip");
+      return [Boolean(tip), Boolean(tip && tip.shadowRoot), document.documentElement.outerHTML.includes("010-1234-5678")];
+    });
+    assert.deepStrictEqual(seen, [true, false, false]);
+
+    // 다른 대화의 <PHONE_1>은 다른 값일 수 있으므로 되돌리지 않는다.
+    await page.evaluate(() => history.pushState({}, "", "/c/ffffffff-2222"));
+    await page.waitForTimeout(700);
+    assert.deepStrictEqual(await copy(), [false, "그대로"]);
+    // 화면에 이미 있는 번호는 새 값에 쓰지 않는다.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.locator('textarea, [contenteditable="true"]').first().click();
+    await page.keyboard.type("010-5555-6666");
+    await page.keyboard.press("Enter");
+    s = await state();
+    assert.deepStrictEqual(s.sent.slice(1), [], "가리기 전에 보내지 않는다");
+    assert.strictEqual(s.text, "<PHONE_2>");
   },
 };
 
 let failed = 0;
 for (const kind of KINDS) {
   for (const [name, run] of Object.entries(tests)) {
+    await configure({ actions: {}, words: [], account: "", reportUrl: "" });
     try {
       await run(kind);
       console.log(`ok    ${kind}: ${name}`);
