@@ -51,7 +51,8 @@ NAMES = {
 }
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
-ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기"}
+# 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
+RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
 # 하루에 기억할 계정 수. 보고 주소를 아는 사람이 저장소를 채우지 못하게 한다.
 MAX_ACCOUNTS = 2000
 # 로그인에 10번 실패한 주소는 5분 동안 받지 않는다.
@@ -90,7 +91,10 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
         category = item.get("category")
         if not isinstance(category, str) or not CATEGORY.match(category):
             raise ValueError("category가 올바르지 않습니다")
-        findings.append((category, _clean(item.get("value", ""), 100)))
+        result = item.get("result", "masked")  # 예전 버전의 확장은 보내지 않는다. 그때는 모두 가렸다.
+        if not isinstance(result, str) or result not in RESULT_NAMES:
+            raise ValueError("처리 결과가 올바르지 않습니다")
+        findings.append((category, _clean(item.get("value", ""), 100), result))
     return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings
 
 
@@ -149,9 +153,9 @@ class Store:
                 "account TEXT NOT NULL, site TEXT NOT NULL, ip TEXT NOT NULL, "
                 "category TEXT NOT NULL, value TEXT NOT NULL)"
             )
-            if "action" not in [row[1] for row in self.db.execute("PRAGMA table_info(finding)")]:
-                # 예전 버전의 내역은 모두 가린 것이다.
-                self.db.execute("ALTER TABLE finding ADD COLUMN action TEXT NOT NULL DEFAULT 'mask'")
+            if "result" not in [row[1] for row in self.db.execute("PRAGMA table_info(finding)")]:
+                # 예전 버전의 확장은 모두 가렸다.
+                self.db.execute("ALTER TABLE finding ADD COLUMN result TEXT NOT NULL DEFAULT 'masked'")
             self.db.execute("CREATE INDEX IF NOT EXISTS finding_ts ON finding (ts)")
             # 그날 확장이 정책을 받아 가거나 보고한 계정
             self.db.execute(
@@ -205,20 +209,18 @@ class Store:
                  len(policy["words"])),
             )
 
-    def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str]],
-            now: Optional[float] = None, actions: Optional[Dict[str, str]] = None) -> None:
-        """actions는 지금 서버의 정책이다. 확장은 어떻게 처리했는지 따로 보내지 않는다."""
+    def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str, str]],
+            now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
         if now - self.purged > 86400:
             self.purge(now)
         self.touch(account, now)
         event = secrets.token_hex(8)
-        done = {c: a for c, a in (actions or {}).items() if a in ACTION_NAMES}
         with self.lock, self.db:
             self.db.executemany(
-                "INSERT INTO finding (ts, event, account, site, ip, category, value, action) "
+                "INSERT INTO finding (ts, event, account, site, ip, category, value, result) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(int(now), event, account, site, ip, c, v, done.get(c, "mask")) for c, v in findings],
+                [(int(now), event, account, site, ip, *finding) for finding in findings],
             )
 
     def seen(self, account: str, since: int) -> bool:
@@ -243,7 +245,7 @@ class Store:
         where, args = self._where(since, filters)
         return self._query(
             "SELECT strftime('%Y-%m-%d %H:%M', ts, 'unixepoch', 'localtime'), "
-            "account, site, category, value, ip, action FROM finding"
+            "account, site, category, value, ip, result FROM finding"
             + where + " ORDER BY ts DESC, id DESC LIMIT ?",
             args + [limit],
         )
@@ -301,7 +303,7 @@ class Store:
                 "site": options("site"),
             },
             "recent": [
-                dict(zip(("time", "account", "site", "category", "value", "ip", "action"), row))
+                dict(zip(("time", "account", "site", "category", "value", "ip", "result"), row))
                 for row in self.rows(since, filters, RECENT)
             ],
         }
@@ -313,8 +315,8 @@ class Store:
         span = [int(first.timestamp()), int(last.timestamp())]
         where = " FROM finding WHERE ts >= ? AND ts < ?"
         counts = {
-            (category, action): count for category, action, count in self._query(
-                "SELECT category, action, COUNT(*)" + where + " GROUP BY 1, 2", span)
+            (category, result): count for category, result, count in self._query(
+                "SELECT category, result, COUNT(*)" + where + " GROUP BY 1, 2", span)
         }
         days = [first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")]
         accounts = self._query(
@@ -334,10 +336,10 @@ class Store:
         return {
             "month": month,
             "accounts": accounts,
-            "totals": {a: sum(n for (_, b), n in counts.items() if a == b) for a in ACTION_NAMES},
+            "totals": {r: sum(n for (_, b), n in counts.items() if r == b) for r in RESULT_NAMES},
             "categories": [
                 {"name": label, "action": actions.get(label, "mask"),
-                 "counts": {a: counts.get((label, a), 0) for a in ACTION_NAMES}}
+                 "counts": {r: counts.get((label, r), 0) for r in RESULT_NAMES}}
                 for label in LABELS + extra
             ],
             "sites": [{"name": name, "count": count} for name, count in self._query(
@@ -756,9 +758,9 @@ class Handler(BaseHTTPRequestHandler):
                     .replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리"])
+        writer.writerow(["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리 결과"])
         for row in app.store.rows(since, filters):
-            row = row[:-1] + (ACTION_NAMES.get(row[-1], row[-1]),)
+            row = row[:-1] + (RESULT_NAMES.get(row[-1], row[-1]),)
             # 엑셀이 값을 수식으로 실행하지 않게 한다.
             writer.writerow(["'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in row])
         return self._send(200, out.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
@@ -820,7 +822,7 @@ class Handler(BaseHTTPRequestHandler):
             account, site, findings = parse_report(body)
         except (ValueError, UnicodeDecodeError):
             return self._send(400, b"bad report")
-        app.store.add(account, site, self.client_address[0], findings, actions=app.policy["actions"])
+        app.store.add(account, site, self.client_address[0], findings)
         return self._send(204)
 
     def _about(self) -> dict:

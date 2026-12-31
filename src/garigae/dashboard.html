@@ -201,7 +201,7 @@
 
 // 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
 const NAMES = {{names}};
-const ACTIONS = { mask: "가리기", warn: "물어보기", block: "막기" };
+const RESULTS = { masked: "가림", kept: "그대로 둠", blocked: "막음" };
 const GROUPS = { pii: "개인·사업자 정보", key: "키·비밀번호·금칙어" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
@@ -557,14 +557,14 @@ function renderRecent() {
     return $("recent").replaceChildren(el("p", { className: "empty" },
       "이 기간에 받은 보고가 없습니다. 확장의 '보고 주소'가 아래 주소로 설정되어 있는지 확인하세요."));
   }
-  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "처리", "보낸 PC의 주소"].map((t) => el("th", {}, t));
+  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "처리 결과", "보낸 PC의 주소"].map((t) => el("th", {}, t));
   const rows = data.recent.map((r) => el("tr", {},
     el("td", {}, r.time),
     el("td", {}, label("account", r.account)),
     el("td", {}, label("site", r.site)),
     el("td", {}, el("span", { className: "dot " + (PII.includes(r.category) ? "pii" : "key") }), label("category", r.category)),
     el("td", { className: "wide", title: r.value }, r.value),
-    el("td", {}, ACTIONS[r.action] || r.action),
+    el("td", {}, RESULTS[r.result] || r.result),
     el("td", {}, r.ip)));
   $("recent").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
 }

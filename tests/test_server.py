@@ -38,7 +38,7 @@ class Parse(unittest.TestCase):
     def test_accepts_extension_report(self):
         account, site, findings = server.parse_report(json.dumps(REPORT).encode())
         self.assertEqual((account, site), ("kim", "chatgpt.com"))
-        self.assertEqual(findings, [("PHONE", "010-****-5678"), ("EMAIL", "k***@example.com")])
+        self.assertEqual(findings, [("PHONE", "010-****-5678", "masked"), ("EMAIL", "k***@example.com", "masked")])
 
     def test_rejects_malformed(self):
         bad = [
@@ -72,7 +72,7 @@ class StoreTest(unittest.TestCase):
         self.now = datetime(2026, 12, 30, 15, 0)
 
     def add(self, account, site, findings, days_ago=0):
-        self.store.add(account, site, "10.0.0.1", findings, now=self.now.timestamp() - days_ago * 86400)
+        self.store.add(account, site, "10.0.0.1", [(*f, "masked") for f in findings], now=self.now.timestamp() - days_ago * 86400)
 
     def test_summary(self):
         self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("PHONE", "b")])
@@ -123,7 +123,7 @@ class StoreTest(unittest.TestCase):
     def test_keep_forever(self):
         store = server.Store(Path(self.dir.name) / "forever.db", keep_days=0)
         self.addCleanup(store.close)
-        store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "old")], now=time.time() - 1000 * 86400)
+        store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "old", "masked")], now=time.time() - 1000 * 86400)
         store.purge()
         self.assertEqual(len(store.rows(0, {})), 1)
 
@@ -135,8 +135,8 @@ class StoreTest(unittest.TestCase):
         try:
             late = datetime(2026, 12, 29, 23, 30)  # 한국 시간. UTC로는 같은 날 14:30
             early = datetime(2026, 12, 30, 0, 30)  # 한국 시간. UTC로는 전날 15:30
-            self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "a")], now=late.timestamp())
-            self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "b")], now=early.timestamp())
+            self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "a", "masked")], now=late.timestamp())
+            self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "b", "masked")], now=early.timestamp())
             s = self.store.summary(2, {}, now=datetime(2026, 12, 30, 9, 0))
             self.assertEqual([(d["day"], d["count"]) for d in s["daily"]], [("2026-12-29", 1), ("2026-12-30", 1)])
             self.assertEqual(s["recent"][0]["time"], "2026-12-30 00:30")
@@ -158,35 +158,35 @@ class StoreTest(unittest.TestCase):
         db.close()
         for _ in range(2):  # 다시 열어도 문제없어야 한다
             store = server.Store(path)
-            self.assertEqual(store.rows(0, {})[0][-1], "mask")
+            self.assertEqual(store.rows(0, {})[0][-1], "masked")
             store.close()
 
     def test_monthly(self):
         december = datetime(2026, 12, 1).timestamp()
         self.store.keep_days = 0
         policy = server.clean_policy({"actions": {"PHONE": "block", "EMAIL": "warn"}, "words": ["가온"]})
-        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a")], now=december - 1)  # 11월
-        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a"), ("NEW_KIND", "b")], now=december)
+        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a", "masked")], now=december - 1)  # 11월
+        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a", "masked"), ("NEW_KIND", "b", "masked")], now=december)
         self.store.log_policy(policy, now=december + 86400 * 9)
-        self.store.add("lee", "claude.ai", "ip", [("PHONE", "a"), ("EMAIL", "b")],
-                       now=december + 86400 * 10, actions=policy["actions"])
+        self.store.add("lee", "claude.ai", "ip", [("PHONE", "a", "blocked"), ("EMAIL", "b", "kept")],
+                       now=december + 86400 * 10)
         self.store.touch("park", now=december + 86400 * 11)  # 접속만 하고 걸린 것은 없다
         self.store.touch("", now=december + 86400 * 11)
         self.store.log_policy(server.clean_policy({}), now=datetime(2027, 1, 1).timestamp())
 
         m = self.store.monthly("2026-12")
         self.assertEqual(m["accounts"], 3)
-        self.assertEqual(m["totals"], {"mask": 2, "warn": 1, "block": 1})
+        self.assertEqual(m["totals"], {"masked": 2, "kept": 1, "blocked": 1})
         kinds = {c["name"]: c for c in m["categories"]}
-        self.assertEqual(kinds["PHONE"], {"name": "PHONE", "action": "block", "counts": {"mask": 1, "warn": 0, "block": 1}})
-        self.assertEqual(kinds["NEW_KIND"]["counts"]["mask"], 1)  # 모르는 종류도 합계와 맞아야 한다
+        self.assertEqual(kinds["PHONE"], {"name": "PHONE", "action": "block", "counts": {"masked": 1, "kept": 0, "blocked": 1}})
+        self.assertEqual(kinds["NEW_KIND"]["counts"]["masked"], 1)  # 모르는 종류도 합계와 맞아야 한다
         self.assertEqual(sum(sum(c["counts"].values()) for c in m["categories"]), sum(m["totals"].values()))
         self.assertEqual(m["sites"], [{"name": "chatgpt.com", "count": 2}, {"name": "claude.ai", "count": 2}])
         self.assertEqual((m["words"], m["policyChanges"], m["oldest"]), (1, ["2026-12-10"], "2026-11-30"))
         self.assertNotIn("lee", json.dumps(m))  # 계정 이름은 넣지 않는다
 
         before = self.store.monthly("2026-11")
-        self.assertEqual((before["accounts"], before["totals"]["mask"], before["words"]), (1, 1, 0))
+        self.assertEqual((before["accounts"], before["totals"]["masked"], before["words"]), (1, 1, 0))
         self.assertTrue(all(c["action"] == "mask" for c in before["categories"]))
         for bad in ("", "2026-13", "2026-1", "2026-12-01", "x' OR 1"):
             with self.subTest(bad):
@@ -340,7 +340,7 @@ class Reports(Http):
         self.assertEqual(status, 200)
         self.assertIn("attachment", headers["Content-Disposition"])
         lines = raw.decode("utf-8-sig").splitlines()
-        self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP,처리")
+        self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP,처리 결과")
         self.assertEqual(len(lines), 3)
         self.assertTrue(any(",'=cmd()," in line and ",'+82 10-****-5678," in line for line in lines))
 
@@ -579,7 +579,7 @@ class Policy(Http):
         self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "words": []})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
-    def test_admin_changes_it_and_reports_follow(self):
+    def test_admin_changes_it(self):
         change = {"actions": {"PHONE": "block"}, "words": [" 프로젝트 가온 ", "", "프로젝트 가온"]}
         self.assertEqual(self.request("/api/policy", json_body=change)[0], 401)
         self.login()
@@ -590,12 +590,23 @@ class Policy(Http):
         self.assertEqual((policy["actions"]["PHONE"], policy["actions"]["EMAIL"]), ("block", "mask"))
         self.assertEqual(server.load_settings(self.directory)["policy"]["words"], ["프로젝트 가온"])
 
-        self.report()
-        self.assertEqual({r["category"]: r["action"] for r in self.data()["recent"]}, {"PHONE": "block", "EMAIL": "mask"})
+
+    def test_reports_carry_the_result(self):
+        self.login()
+        self.request(self.policy_url + "?account=lee")
+        findings = [{"category": "PHONE", "value": "a", "result": r} for r in ("masked", "kept", "blocked")]
+        findings.append({"category": "EMAIL", "value": "b"})  # 예전 버전의 확장
+        body = {"account": "kim", "site": "chatgpt.com", "findings": findings}
+        self.assertEqual(self.request(self.report_url, json.dumps(body).encode())[0], 204)
+        for bad in ("nope", "", None, 1, ["masked"]):
+            with self.subTest(bad):
+                wrong = dict(body, findings=[{"category": "PHONE", "value": "a", "result": bad}])
+                self.assertEqual(self.request(self.report_url, json.dumps(wrong).encode())[0], 400)
+        self.assertEqual(sorted(r["result"] for r in self.data()["recent"]), ["blocked", "kept", "masked", "masked"])
         month = datetime.now().strftime("%Y-%m")
         m = json.loads(self.request("/api/monthly?month=" + month)[2])
-        self.assertEqual((m["accounts"], m["totals"]), (2, {"mask": 1, "warn": 0, "block": 1}))
-        self.assertIn("막기", self.request("/export.csv")[2].decode("utf-8-sig"))
+        self.assertEqual((m["accounts"], m["totals"]), (2, {"masked": 2, "kept": 1, "blocked": 1}))
+        self.assertIn("그대로 둠", self.request("/export.csv")[2].decode("utf-8-sig"))
 
     def test_rejects_bad_policy(self):
         self.login()

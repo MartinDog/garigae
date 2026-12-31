@@ -174,24 +174,25 @@
       .join(", ");
   }
 
-  function report(findings) {
+  // result: masked(가림), kept(직원이 그대로 두기를 고름), blocked(막음)
+  function report(findings, result) {
     if (!findings.length) return;
     chrome.runtime
       .sendMessage({
         type: "report",
         site: location.hostname,
-        findings: findings.map((f) => ({ category: f.label, value: hint(f.label, f.value) })),
+        findings: findings.map((f) => ({ category: f.label, value: hint(f.label, f.value), result })),
       })
       .catch(() => {});
   }
 
   // 막힌 사람은 여러 번 눌러 본다. 같은 값은 10분에 한 번만 보고한다.
   const reported = new Map();
-  function reportOnce(findings) {
+  function reportBlocked(findings) {
     const now = Date.now();
     const fresh = findings.filter((f) => now - (reported.get(idOf(f)) || -Infinity) > 600000);
     for (const f of fresh) reported.set(idOf(f), now);
-    report(fresh);
+    report(fresh, "blocked");
   }
 
   // ── 가로채기 ────────────────────────────────────────────────
@@ -220,7 +221,7 @@
     const blocked = left("block");
     const warned = blocked.length || verb === PASTED ? [] : left("warn");
     if (blocked.length) {
-      reportOnce(blocked);
+      reportBlocked(blocked);
     } else if (warned.length && !failed) {
       const choice = await ui.ask(
         "민감정보가 들어 있습니다",
@@ -232,10 +233,10 @@
         await maskAll((f) => actionOf(f) === "warn");
       } else if (choice === "keep") {
         for (const f of warned) approved.add(idOf(f));
-        report(warned);
+        report(warned, "kept");
       }
     }
-    report(done);
+    report(done, "masked");
 
     const masked = done.length ? `민감정보 ${done.length}개(${summary(done)})를 ${verb}` : "";
     if (failed) {
@@ -281,7 +282,7 @@
     const blocked = found.filter((f) => actionOf(f) === "block");
     if (blocked.length) {
       stop(event);
-      reportOnce(blocked);
+      reportBlocked(blocked);
       return ui.toast(`garigae: ${BLOCKED(blocked)}\n붙여넣지 않았습니다.`, true);
     }
     const wants = (f) => actionOf(f) === "mask";

@@ -96,7 +96,7 @@ const tests = {
     const report = JSON.parse(reports[0]);
     assert.strictEqual(report.account, "kim");
     assert.strictEqual(report.site, "chatgpt.com");
-    assert.deepStrictEqual(report.findings, [{ category: "PHONE", value: "010-****-5678" }]);
+    assert.deepStrictEqual(report.findings, [{ category: "PHONE", value: "010-****-5678", result: "masked" }]);
     await configure({ account: "", reportUrl: "" });
   },
 
@@ -164,6 +164,7 @@ const tests = {
       assert.strictEqual(s.text, "번호 010-1234-5678", "내용은 고치지 않는다");
     }
     assert.strictEqual(reports.length, 1, "여러 번 눌러도 보고는 한 번");
+    assert.strictEqual(JSON.parse(reports[0]).findings[0].result, "blocked");
     for (let i = 0; i < 13; i += 1) await page.keyboard.press("Backspace");
     await page.keyboard.press("Enter");
     assert.deepStrictEqual((await state()).sent, ["번호"]);
@@ -207,8 +208,8 @@ const tests = {
     await page.locator('textarea, [contenteditable="true"]').first().click();
     await page.keyboard.press("Enter");
     assert.deepStrictEqual((await state()).sent, ["<WORD_1> <PHONE_1> 010-9999-8888"]);
-    const values = reports.flatMap((r) => JSON.parse(r).findings.map((f) => f.value));
-    assert.deepStrictEqual(values, ["프******", "010-****-5678", "010-****-8888"]);
+    const values = reports.flatMap((r) => JSON.parse(r).findings.map((f) => [f.value, f.result]));
+    assert.deepStrictEqual(values, [["프******", "masked"], ["010-****-5678", "masked"], ["010-****-8888", "kept"]]);
     await configure({ actions: {}, words: [], account: "", reportUrl: "" });
   },
 

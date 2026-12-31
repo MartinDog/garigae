@@ -158,8 +158,8 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 
 | | 내용 |
 |---|---|
-| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 보낸 PC의 IP 주소, 받은 시각, 계정별로 확장이 접속한 날짜 |
-| 저장하지 않는 것 | 입력한 글 전체, 값 전체, AI의 답변, 물어보기에서 직원이 고른 것, 관리자 비밀번호의 원문 |
+| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 처리 결과(가림, 그대로 둠, 막음), 보낸 PC의 IP 주소, 받은 시각, 계정별로 확장이 접속한 날짜 |
+| 저장하지 않는 것 | 입력한 글 전체, 값 전체, AI의 답변, 관리자 비밀번호의 원문 |
 | 보관 기간 | 마법사에서 정함 (기본 90일) |
 | 저장 위치 | 설정 파일이 있는 폴더의 `reports.db`와 `server.json` (`--data`로 변경) |
 
@@ -172,7 +172,7 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 | 할 일 | 동작 |
 |---|---|
 | 가리기 (기본) | `<PHONE_1>` 같은 표시로 바꿔서 보냅니다. |
-| 물어보기 | 가릴지 그대로 보낼지 직원에게 묻습니다. |
+| 물어보기 | 가릴지 그대로 보낼지 직원에게 묻습니다. 그대로 두기를 고르면 현황판에 "그대로 둠"으로 남습니다. |
 | 막기 | 지우기 전에는 보내거나 붙여넣지 못합니다. |
 | 검사 안 함 | 찾지 않고 그대로 보냅니다. |
 
@@ -180,7 +180,7 @@ CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [
 
 ### 월간 보고서
 
-현황판의 **월간 보고서**에서 한 달의 현황을 A4 한 장으로 만들어 인쇄하거나 PDF로 저장합니다. 거래처가 AI 보안 현황을 물을 때 내는 용도입니다. 적용 계정 수, 종류별 처리 방법과 건수, 서비스별 건수, 운영 방식과 범위 밖이 들어가고, 직원 이름과 값은 들어가지 않습니다. 인증서가 아니며, ISMS나 ISMS-P 인증을 대신하지 않습니다.
+현황판의 **월간 보고서**에서 한 달의 현황을 A4 한 장으로 만들어 인쇄하거나 PDF로 저장합니다. 거래처가 AI 보안 현황을 물을 때 내는 용도입니다. 적용 계정 수, 종류별 처리 방법과 결과별 건수, 서비스별 건수, 운영 방식과 범위 밖이 들어가고, 직원 이름과 값은 들어가지 않습니다. 인증서가 아니며, ISMS나 ISMS-P 인증을 대신하지 않습니다.
 
 ![월간 보고서](docs/monthly.png)
 
@@ -295,7 +295,7 @@ A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [ex
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, plus company forbidden words) in the dashboard and the extensions pick it up. It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) and the outcome (masked, kept as is or blocked) for each finding — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, plus company forbidden words) in the dashboard and the extensions pick it up. It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
 
 It is rule-based and does not find names, addresses, bank account numbers without such context, or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 

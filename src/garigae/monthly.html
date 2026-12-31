@@ -47,17 +47,17 @@
   <table class="sum">
     <tr>
       <td>적용 계정<strong id="v-accounts"></strong></td>
-      <td>가리기<strong id="v-mask"></strong></td>
-      <td>물어보기<strong id="v-warn"></strong></td>
-      <td>막기<strong id="v-block"></strong></td>
+      <td>가림<strong id="v-masked"></strong></td>
+      <td>그대로 둠<strong id="v-kept"></strong></td>
+      <td>막음<strong id="v-blocked"></strong></td>
     </tr>
   </table>
-  <p class="small">적용 계정은 이 기간에 브라우저 확장이 관리 서버에 접속한 계정의 수입니다. 물어보기는 직원에게 확인한 건수이며, 직원이 가리지 않고 보낸 것도 들어 있습니다. 나누는 기준은 탐지한 때 서버에 설정된 처리 방법입니다.</p>
+  <p class="small">적용 계정은 이 기간에 브라우저 확장이 관리 서버에 접속한 계정의 수입니다. 가림은 표시로 바꾼 것, 그대로 둠은 확인 창에서 직원이 가리지 않기로 고른 것, 막음은 보내지 못하게 한 것입니다.</p>
   <p class="small warn" id="partial" hidden></p>
 
   <h2>2. 종류별 처리 방법과 건수</h2>
   <table>
-    <thead><tr><th>종류</th><th>처리 방법</th><th class="num">가리기</th><th class="num">물어보기</th><th class="num">막기</th><th class="num">합계</th></tr></thead>
+    <thead><tr><th>종류</th><th>처리 방법</th><th class="num">가림</th><th class="num">그대로 둠</th><th class="num">막음</th><th class="num">합계</th></tr></thead>
     <tbody id="kinds"></tbody>
     <tfoot id="total"></tfoot>
   </table>
@@ -92,6 +92,7 @@
 "use strict";
 const NAMES = {{names}};
 const ACTIONS = { mask: "가리기", warn: "물어보기", block: "막기", allow: "검사 안 함" };
+const RESULTS = ["masked", "kept", "blocked"];
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString("ko-KR");
 const pad = (n) => String(n).padStart(2, "0");
@@ -144,7 +145,7 @@ function render(data) {
   $("v-range").textContent = `${korean(first)} ~ ${korean(last)}`;
   $("v-today").textContent = korean(today);
   $("v-accounts").textContent = fmt(data.accounts) + "개";
-  for (const a of ["mask", "warn", "block"]) $("v-" + a).textContent = fmt(data.totals[a]) + "건";
+  for (const r of RESULTS) $("v-" + r).textContent = fmt(data.totals[r]) + "건";
 
   const missing = !data.oldest || data.oldest > last;
   $("partial").hidden = !missing && data.oldest <= first;
@@ -152,8 +153,10 @@ function render(data) {
     ? "이 기간에는 기록이 없습니다."
     : `${korean(data.oldest)}부터의 기록만 있습니다. 그 전에는 서버를 쓰지 않았거나, 보관 기간이 지나 지워졌습니다.`;
 
-  const sum = (counts) => counts.mask + counts.warn + counts.block;
-  const numbers = (counts) => [counts.mask, counts.warn, counts.block, sum(counts)].map((n) => [fmt(n), "num"]);
+  const numbers = (counts) => {
+    const list = RESULTS.map((r) => counts[r]);
+    return [...list, list.reduce((a, b) => a + b, 0)].map((n) => [fmt(n), "num"]);
+  };
   $("kinds").replaceChildren(...data.categories.map((c) =>
     row([[NAMES[c.name] || c.name], [ACTIONS[c.action]], ...numbers(c.counts)])));
   $("total").replaceChildren(row([["합계"], [""], ...numbers(data.totals)]));
