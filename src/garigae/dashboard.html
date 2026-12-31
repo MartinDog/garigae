@@ -9,7 +9,7 @@
   body { padding: 24px 20px 48px; }
   .wrap { max-width: 1160px; margin: 0 auto; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-  header .right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  header .right { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
   #filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 18px 0; }
   #filters label { display: grid; gap: 3px; color: var(--ink2); font-size: 12px; }
@@ -118,11 +118,14 @@
 <div class="wrap">
   <header>
     <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
-    <span class="sub">브라우저 확장이 가린 민감정보의 내역입니다. 값은 일부만 저장합니다.</span>
-    <div class="right">
+    <span class="sub">브라우저 확장이 찾은 민감정보의 내역입니다. 값은 일부만 저장합니다.</span>
+    <nav class="right">
+      <a class="button" href="/policy">정책</a>
+      <a class="button" href="/monthly">월간 보고서</a>
+      <a class="button" href="/notice">고지·동의서</a>
       <span class="sub" id="updated"></span>
       <button type="button" id="logout">로그아웃</button>
-    </div>
+    </nav>
   </header>
 
   <form id="filters">
@@ -143,9 +146,9 @@
 
   <main id="content" class="loading">
     <section class="tiles">
-      <div class="card tile"><div class="label">가린 민감정보</div><div class="value"><span id="t-findings">–</span><span class="unit">건</span></div></div>
+      <div class="card tile"><div class="label">찾은 민감정보</div><div class="value"><span id="t-findings">–</span><span class="unit">건</span></div></div>
       <div class="card tile"><div class="label">오늘</div><div class="value"><span id="t-today">–</span><span class="unit">건</span></div></div>
-      <div class="card tile"><div class="label">가린 횟수</div><div class="value"><span id="t-events">–</span><span class="unit">회</span></div></div>
+      <div class="card tile"><div class="label">찾은 횟수</div><div class="value"><span id="t-events">–</span><span class="unit">회</span></div></div>
       <div class="card tile"><div class="label">계정</div><div class="value"><span id="t-accounts">–</span><span class="unit">개</span></div></div>
     </section>
 
@@ -153,10 +156,10 @@
       <figure class="card">
         <div class="head">
           <div>
-            <h2>날짜별 가린 민감정보</h2>
+            <h2>날짜별 찾은 민감정보</h2>
             <div class="legend">
-              <span><span class="sw pii"></span>개인정보</span>
-              <span><span class="sw key"></span>키·비밀번호</span>
+              <span><span class="sw pii"></span>개인·사업자 정보</span>
+              <span><span class="sw key"></span>키·비밀번호·금칙어</span>
               <span>건수 · 쌓아서 표시 · 이 PC의 시간 기준</span>
             </div>
           </div>
@@ -167,7 +170,7 @@
       </figure>
 
       <section class="card">
-        <div class="head"><div><h2>무엇을 가렸나</h2><p class="note">개인정보와 키·비밀번호의 비율</p></div></div>
+        <div class="head"><div><h2>무엇을 찾았나</h2><p class="note">개인·사업자 정보와 나머지의 비율</p></div></div>
         <div id="donut"></div>
       </section>
     </div>
@@ -197,12 +200,9 @@
 "use strict";
 
 // 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
-const NAMES = {
-  PRIVATE_KEY: "개인키", JWT: "JWT", GITHUB_TOKEN: "GitHub 토큰", AWS_KEY: "AWS 액세스 키 ID",
-  AWS_SECRET: "AWS 시크릿 액세스 키", URL_PASSWORD: "접속 URL의 비밀번호", EMAIL: "이메일",
-  RRN: "주민등록번호", CARD: "카드번호", PHONE: "휴대폰 번호",
-};
-const GROUPS = { pii: "개인정보", key: "키·비밀번호" };
+const NAMES = {{names}};
+const ACTIONS = { mask: "가리기", warn: "물어보기", block: "막기" };
+const GROUPS = { pii: "개인·사업자 정보", key: "키·비밀번호·금칙어" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
 const TOP = 10;
@@ -351,7 +351,7 @@ function drawDaily() {
 
   const root = svg("svg", {
     viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img",
-    "aria-label": `날짜별 가린 민감정보, 최근 ${n}일. 화살표 키로 날짜를 옮길 수 있습니다. 같은 내용을 표로도 볼 수 있습니다.`,
+    "aria-label": `날짜별 찾은 민감정보, 최근 ${n}일. 화살표 키로 날짜를 옮길 수 있습니다. 같은 내용을 표로도 볼 수 있습니다.`,
   });
   const defs = svg("defs");
   for (const group of ["key", "pii"]) {
@@ -374,7 +374,7 @@ function drawDaily() {
     root.append(svg("text", { x: x(i), y: H - 8, "text-anchor": anchor, class: "tick" }, `${date.getMonth() + 1}/${date.getDate()}`));
   });
 
-  // 아래는 키·비밀번호, 그 위에 개인정보를 쌓는다. 위쪽 선이 합계다.
+  // 아래는 키·비밀번호·금칙어, 그 위에 개인·사업자 정보를 쌓는다. 위쪽 선이 합계다.
   const low = days.map((d, i) => [x(i), y(d.count - d.pii)]);
   const high = days.map((d, i) => [x(i), y(d.count)]);
   const lowSeg = curve(low);
@@ -468,7 +468,7 @@ function renderDonut() {
   const parts = [["pii", data.totals.pii], ["key", total - data.totals.pii]];
   const R = 70;
   const C = 2 * Math.PI * R;
-  const root = svg("svg", { viewBox: "0 0 200 200", role: "img", "aria-label": `가린 민감정보 ${fmt(total)}건의 구성` });
+  const root = svg("svg", { viewBox: "0 0 200 200", role: "img", "aria-label": `찾은 민감정보 ${fmt(total)}건의 구성` });
   root.append(svg("circle", { class: "ring track", cx: 100, cy: 100, r: R }));
   const live = parts.filter(([, count]) => count > 0);
   const space = live.length > 1 ? 4 : 0; // 조각 사이는 바탕색 틈으로 나눈다.
@@ -546,7 +546,7 @@ function renderRanked(id, key, items) {
 }
 
 // ── 최근 내역 ───────────────────────────────────────────
-const PII = ["EMAIL", "RRN", "CARD", "PHONE"];
+const PII = ["EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE"];
 function renderRecent() {
   const shown = data.recent.length;
   const total = data.totals.findings;
@@ -557,13 +557,14 @@ function renderRecent() {
     return $("recent").replaceChildren(el("p", { className: "empty" },
       "이 기간에 받은 보고가 없습니다. 확장의 '보고 주소'가 아래 주소로 설정되어 있는지 확인하세요."));
   }
-  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "보낸 PC의 주소"].map((t) => el("th", {}, t));
+  const head = ["시각", "계정", "사이트", "종류", "값(일부)", "처리", "보낸 PC의 주소"].map((t) => el("th", {}, t));
   const rows = data.recent.map((r) => el("tr", {},
     el("td", {}, r.time),
     el("td", {}, label("account", r.account)),
     el("td", {}, label("site", r.site)),
     el("td", {}, el("span", { className: "dot " + (PII.includes(r.category) ? "pii" : "key") }), label("category", r.category)),
     el("td", { className: "wide", title: r.value }, r.value),
+    el("td", {}, ACTIONS[r.action] || r.action),
     el("td", {}, r.ip)));
   $("recent").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));
 }

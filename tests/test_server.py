@@ -3,6 +3,8 @@
 import io
 import json
 import os
+import re
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -146,6 +148,67 @@ class StoreTest(unittest.TestCase):
             time.tzset()
 
 
+    def test_old_database_is_upgraded(self):
+        path = Path(self.dir.name) / "old.db"
+        db = sqlite3.connect(str(path))
+        db.execute("CREATE TABLE finding (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, event TEXT NOT NULL, "
+                   "account TEXT NOT NULL, site TEXT NOT NULL, ip TEXT NOT NULL, category TEXT NOT NULL, value TEXT NOT NULL)")
+        db.execute("INSERT INTO finding VALUES (1, ?, 'e', 'kim', 'chatgpt.com', 'ip', 'EMAIL', 'k***')", (int(time.time()),))
+        db.commit()
+        db.close()
+        for _ in range(2):  # 다시 열어도 문제없어야 한다
+            store = server.Store(path)
+            self.assertEqual(store.rows(0, {})[0][-1], "mask")
+            store.close()
+
+    def test_monthly(self):
+        december = datetime(2026, 12, 1).timestamp()
+        self.store.keep_days = 0
+        policy = server.clean_policy({"actions": {"PHONE": "block", "EMAIL": "warn"}, "words": ["가온"]})
+        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a")], now=december - 1)  # 11월
+        self.store.add("kim", "chatgpt.com", "ip", [("PHONE", "a"), ("NEW_KIND", "b")], now=december)
+        self.store.log_policy(policy, now=december + 86400 * 9)
+        self.store.add("lee", "claude.ai", "ip", [("PHONE", "a"), ("EMAIL", "b")],
+                       now=december + 86400 * 10, actions=policy["actions"])
+        self.store.touch("park", now=december + 86400 * 11)  # 접속만 하고 걸린 것은 없다
+        self.store.touch("", now=december + 86400 * 11)
+        self.store.log_policy(server.clean_policy({}), now=datetime(2027, 1, 1).timestamp())
+
+        m = self.store.monthly("2026-12")
+        self.assertEqual(m["accounts"], 3)
+        self.assertEqual(m["totals"], {"mask": 2, "warn": 1, "block": 1})
+        kinds = {c["name"]: c for c in m["categories"]}
+        self.assertEqual(kinds["PHONE"], {"name": "PHONE", "action": "block", "counts": {"mask": 1, "warn": 0, "block": 1}})
+        self.assertEqual(kinds["NEW_KIND"]["counts"]["mask"], 1)  # 모르는 종류도 합계와 맞아야 한다
+        self.assertEqual(sum(sum(c["counts"].values()) for c in m["categories"]), sum(m["totals"].values()))
+        self.assertEqual(m["sites"], [{"name": "chatgpt.com", "count": 2}, {"name": "claude.ai", "count": 2}])
+        self.assertEqual((m["words"], m["policyChanges"], m["oldest"]), (1, ["2026-12-10"], "2026-11-30"))
+        self.assertNotIn("lee", json.dumps(m))  # 계정 이름은 넣지 않는다
+
+        before = self.store.monthly("2026-11")
+        self.assertEqual((before["accounts"], before["totals"]["mask"], before["words"]), (1, 1, 0))
+        self.assertTrue(all(c["action"] == "mask" for c in before["categories"]))
+        for bad in ("", "2026-13", "2026-1", "2026-12-01", "x' OR 1"):
+            with self.subTest(bad):
+                self.assertRaises(ValueError, self.store.monthly, bad)
+
+    def test_active_accounts_are_purged_and_limited(self):
+        self.store.touch("old", now=self.now.timestamp() - 92 * 86400)
+        with mock.patch.object(server, "MAX_ACCOUNTS", 3):
+            for i in range(5):
+                self.store.touch("a%d" % i, now=self.now.timestamp())
+        self.store.purge(self.now.timestamp())
+        self.assertEqual(self.store._query("SELECT account FROM active ORDER BY 1", []), [("a0",), ("a1",), ("a2",)])
+
+
+class Names(unittest.TestCase):
+    def test_same_as_the_extension(self):
+        js = (server.extension_dir() / "rules.js").read_text("utf-8")
+        block = re.search(r"const NAMES = \{(.*?)\};", js, re.S).group(1)
+        self.assertEqual(dict(re.findall(r'(\w+): "(.*?)"', block)), server.NAMES)
+        self.assertEqual(list(server.NAMES), server.LABELS)
+
+
 class Password(unittest.TestCase):
     def test_hash_and_check(self):
         saved = server.hash_password("correct-horse-9")
@@ -277,7 +340,7 @@ class Reports(Http):
         self.assertEqual(status, 200)
         self.assertIn("attachment", headers["Content-Disposition"])
         lines = raw.decode("utf-8-sig").splitlines()
-        self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP")
+        self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP,처리")
         self.assertEqual(len(lines), 3)
         self.assertTrue(any(",'=cmd()," in line and ",'+82 10-****-5678," in line for line in lines))
 
@@ -501,6 +564,69 @@ class Join(Http):
     def test_dashboard_gets_the_join_address(self):
         self.login()
         self.assertEqual(self.data()["joinUrl"], self.base + self.join)
+
+
+class Policy(Http):
+    def setUp(self):
+        super().setUp()
+        self.policy_url = self.report_url.replace("/report/", "/policy/")
+
+    def test_everything_is_masked_until_an_admin_decides(self):
+        status, headers, body = self.request(self.policy_url + "?account=kim")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
+        policy = json.loads(body)
+        self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "words": []})
+        self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
+
+    def test_admin_changes_it_and_reports_follow(self):
+        change = {"actions": {"PHONE": "block"}, "words": [" 프로젝트 가온 ", "", "프로젝트 가온"]}
+        self.assertEqual(self.request("/api/policy", json_body=change)[0], 401)
+        self.login()
+        status, _, body = self.request("/api/policy", json_body=change)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["words"], ["프로젝트 가온"])
+        policy = json.loads(self.request(self.policy_url + "?account=lee")[2])
+        self.assertEqual((policy["actions"]["PHONE"], policy["actions"]["EMAIL"]), ("block", "mask"))
+        self.assertEqual(server.load_settings(self.directory)["policy"]["words"], ["프로젝트 가온"])
+
+        self.report()
+        self.assertEqual({r["category"]: r["action"] for r in self.data()["recent"]}, {"PHONE": "block", "EMAIL": "mask"})
+        month = datetime.now().strftime("%Y-%m")
+        m = json.loads(self.request("/api/monthly?month=" + month)[2])
+        self.assertEqual((m["accounts"], m["totals"]), (2, {"mask": 1, "warn": 0, "block": 1}))
+        self.assertIn("막기", self.request("/export.csv")[2].decode("utf-8-sig"))
+
+    def test_rejects_bad_policy(self):
+        self.login()
+        for bad in ({"actions": {"PHONE": "nope"}}, {"actions": {"NOPE": "mask"}}, {"actions": []},
+                    {"words": "가온"}, {"words": ["가"]}, {"words": ["가" * 51]}, {"words": [1]},
+                    {"words": ["말%d" % i for i in range(201)]}):
+            with self.subTest(str(bad)[:40]):
+                status, _, body = self.request("/api/policy", json_body=bad)
+                self.assertEqual(status, 400)
+                self.assertTrue(json.loads(body)["error"])
+        self.assertNotIn("policy", self.app.settings)
+
+    def test_broken_file_masks_everything(self):
+        self.app.settings["policy"] = {"actions": {"PHONE": "allow", "X": "allow"}}
+        self.assertEqual(set(self.app.policy["actions"].values()), {"mask"})
+
+    def test_pages(self):
+        for path in ("/policy", "/monthly", "/notice"):
+            self.assertIn("garigae 로그인", self.request(path)[2].decode("utf-8"))
+        for path in ("/api/policy", "/api/monthly?month=2026-12"):
+            self.assertEqual(self.request(path)[0], 401)
+        self.assertEqual(self.request("/api/company", json_body={"company": "x"})[0], 401)
+        self.login()
+        for path in ("/policy", "/monthly", "/notice"):
+            status, _, body = self.request(path)
+            self.assertEqual(status, 200)
+            self.assertNotIn("{{", body.decode("utf-8"))
+        self.assertEqual(self.request("/api/monthly?month=bad")[0], 400)
+        self.assertEqual(self.request("/api/company", json_body={"company": " 가리개상사 "})[0], 200)
+        self.assertEqual(json.loads(self.request("/api/monthly?month=2026-12")[2])["company"], "가리개상사")
+        self.assertEqual(self.request("/api/company", json_body={"company": 1})[0], 400)
 
 
 class Control(Http):

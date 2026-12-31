@@ -1,6 +1,6 @@
 "use strict";
 
-const ACTION_NAMES = { mask: "가리기", warn: "물어보기", block: "막기", allow: "그대로" };
+const ACTION_NAMES = { mask: "가리기", warn: "물어보기", block: "막기", allow: "검사 안 함" };
 const $ = (id) => document.getElementById(id);
 
 async function show() {

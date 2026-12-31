@@ -21,10 +21,10 @@ garigae: 4개를 가렸습니다 (EMAIL 2, PHONE 1, AWS_KEY 1)
 ## 특징
 
 - **흐름이 남는 가림**: 같은 값에는 같은 번호(`<EMAIL_1>`)가 붙어, 가린 뒤에도 로그를 읽고 분석할 수 있습니다.
-- **한국형 개인정보**: 주민등록번호·외국인등록번호, 국내 휴대폰 번호, 카드번호를 찾습니다. 한글이 바로 붙어 있어도(`번호는010-1234-5678입니다`) 찾습니다.
-- **오탐 줄이기**: 주민등록번호는 생년월일을, 카드번호는 Luhn 검증 숫자를 확인합니다.
-- **밖으로 보내지 않음**: 탐지는 모두 내 컴퓨터 안에서 하고, 원본을 저장하지 않습니다. 보고 주소를 설정한 브라우저 확장만 일부를 가린 값을 회사의 관리 서버로 보냅니다. 외부 의존성이 없습니다(Python 표준 라이브러리만 사용).
-- **종류별 설정**: 어떤 종류를 가리고 어떤 종류를 노출할지 정할 수 있습니다.
+- **한국형 정보**: 주민등록번호·외국인등록번호, 사업자등록번호, 계좌번호, 국내 휴대폰 번호, 카드번호를 찾습니다. 프로젝트 이름 같은 회사 금칙어도 정할 수 있습니다. 한글이 바로 붙어 있어도(`번호는010-1234-5678입니다`) 찾습니다.
+- **오탐 줄이기**: 주민등록번호는 생년월일을, 카드번호와 사업자등록번호는 검증 숫자를, 계좌번호는 앞뒤의 은행 이름이나 "계좌" 같은 말을 확인합니다.
+- **밖으로 보내지 않음**: 탐지는 모두 내 컴퓨터 안에서 하고, 원본을 저장하지 않습니다. 보고 주소를 설정한 브라우저 확장만 계정과 일부를 가린 값을 회사의 관리 서버로 보냅니다. 외부 의존성이 없습니다(Python 표준 라이브러리만 사용).
+- **종류별 설정**: 어떤 종류를 가리고 어떤 종류를 노출할지 정할 수 있습니다. 브라우저 확장에서는 가리기, 물어보기, 막기 중에서 고릅니다.
 
 ## 설치
 
@@ -88,11 +88,11 @@ Claude Code의 입력 훅은 프롬프트를 고쳐 쓸 수 없어서, 자동으
 
 ## 브라우저 확장
 
-ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글은 가려서 붙여넣고, 직접 입력한 민감정보는 보내는 순간에 전송을 막고 그 자리에서 가립니다. 서버가 필요 없고, 회사는 브라우저 정책으로 설치와 설정을 강제할 수 있습니다. 설치, 관리자 설정, 한계는 [extension/README.md](extension/README.md)에 있습니다.
+ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글은 가려서 붙여넣고, 직접 입력한 민감정보는 보내는 순간에 전송을 막고 그 자리에서 가립니다. AI의 답변에 `<EMAIL_1>`이 나오면 마우스를 올려 원래 값을 보거나, 원래 값으로 바꿔 복사할 수 있습니다. 서버가 필요 없고, 회사는 브라우저 정책으로 설치와 설정을 강제할 수 있습니다. 설치, 관리자 설정, 한계는 [extension/README.md](extension/README.md)에 있습니다.
 
 ## 관리 서버
 
-브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에 설치 마법사로 설치하고, 직원 PC에는 서버가 띄워 주는 확장 설치 마법사로 확장을 넣습니다. 데이터베이스를 따로 설치하지 않습니다.
+브라우저 확장이 찾은 내역을 한곳에 모아 보고, 회사 정책을 모든 직원 PC에 적용하는 프로그램입니다. 사무실 PC 한 대에 설치 마법사로 설치하고, 직원 PC에는 서버가 띄워 주는 확장 설치 마법사로 확장을 넣습니다. 데이터베이스를 따로 설치하지 않습니다.
 
 ![garigae 현황판](docs/dashboard.png)
 
@@ -154,16 +154,41 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 
 ### 현황판
 
-현황판에서는 날짜별 건수, 개인정보와 키·비밀번호의 비율, 종류·계정·사이트별 순위, 최근 내역을 봅니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있고 CSV로 내려받을 수 있습니다.
+현황판에서는 날짜별 건수, 개인·사업자 정보와 나머지의 비율, 종류·계정·사이트별 순위, 최근 내역을 봅니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있고 CSV로 내려받을 수 있습니다.
 
 | | 내용 |
 |---|---|
-| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 보낸 PC의 IP 주소, 받은 시각 |
-| 저장하지 않는 것 | 입력한 글 전체, 값 전체, 관리자 비밀번호의 원문 |
+| 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 보낸 PC의 IP 주소, 받은 시각, 계정별로 확장이 접속한 날짜 |
+| 저장하지 않는 것 | 입력한 글 전체, 값 전체, AI의 답변, 물어보기에서 직원이 고른 것, 관리자 비밀번호의 원문 |
 | 보관 기간 | 마법사에서 정함 (기본 90일) |
 | 저장 위치 | 설정 파일이 있는 폴더의 `reports.db`와 `server.json` (`--data`로 변경) |
 
 나머지 옵션은 `garigae serve --help`로 볼 수 있습니다.
+
+### 정책
+
+현황판의 **정책**에서 종류별로 할 일과 회사 금칙어를 정합니다. 직원 PC의 확장이 받아 가서 따르며, 보통 10분 안에 적용됩니다. 서버가 꺼져 있으면 마지막으로 받은 정책을 계속 씁니다.
+
+| 할 일 | 동작 |
+|---|---|
+| 가리기 (기본) | `<PHONE_1>` 같은 표시로 바꿔서 보냅니다. |
+| 물어보기 | 가릴지 그대로 보낼지 직원에게 묻습니다. |
+| 막기 | 지우기 전에는 보내거나 붙여넣지 못합니다. |
+| 검사 안 함 | 찾지 않고 그대로 보냅니다. |
+
+CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [설정](#설정)에서 정합니다.
+
+### 월간 보고서
+
+현황판의 **월간 보고서**에서 한 달의 현황을 A4 한 장으로 만들어 인쇄하거나 PDF로 저장합니다. 거래처가 AI 보안 현황을 물을 때 내는 용도입니다. 적용 계정 수, 종류별 처리 방법과 건수, 서비스별 건수, 운영 방식과 범위 밖이 들어가고, 직원 이름과 값은 들어가지 않습니다. 인증서가 아니며, ISMS나 ISMS-P 인증을 대신하지 않습니다.
+
+![월간 보고서](docs/monthly.png)
+
+*가짜 내역으로 찍은 화면입니다.*
+
+### 고지·동의서
+
+현황판의 **고지·동의서**에서 직원에게 줄 안내문과 개인정보 수집·이용 동의서를 인쇄합니다. 회사 이름, 지금의 정책, 실제로 기록하는 항목과 보관 기간이 채워져 있습니다. **법률 자문이 아닌 초안이므로 쓰기 전에 전문가의 검토를 받으세요.**
 
 쓰기 전에 알아 둘 점:
 
@@ -171,7 +196,9 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 - 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. `--cert`와 `--key`로 HTTPS를 켤 수 있지만, 직접 만든 인증서는 각 PC가 신뢰하도록 등록해야 확장이 보고를 보낼 수 있습니다.
 - 설정 마법사의 주소는 서버를 실행한 사람만 알 수 있고, 설정을 마치면 쓸 수 없게 됩니다.
 - 서버가 꺼져 있는 동안의 보고는 사라집니다. 확장은 다시 보내지 않습니다.
-- 보고 주소를 아는 사람은 가짜 보고를 보낼 수 있습니다. 보고 주소로는 현황판을 볼 수 없습니다.
+- 보고 주소를 아는 사람은 가짜 보고를 보내고, 정책과 금칙어 목록을 볼 수 있습니다. 금칙어는 직원 PC에도 저장되니, 직원이 알면 안 되는 말은 넣지 마세요. 보고 주소로는 현황판을 볼 수 없습니다.
+- HTTP를 쓰면 같은 네트워크의 공격자가 정책을 바꿔치기해 검사를 끌 수도 있습니다. 걱정되면 HTTPS를 켜거나 [브라우저 정책](extension/README.md#회사에서-강제-적용하기)으로 설정을 잠그세요.
+- 적용 계정 수는 설치할 때 적은 이름을 센 것입니다. 한 사람이 PC 두 대에서 같은 이름을 쓰면 하나로 셉니다.
 - 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
 - 직원의 사용 내역을 모으는 기능입니다. 직원에게 알리고, 개인정보 보호 관련 법에 맞는지 확인한 뒤 쓰세요.
 - Linux에서 확인했습니다. Windows와 macOS의 설치 마법사와 자동 실행, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 실제 PC에서 확인하지 못했습니다. 문제가 있으면 이슈로 알려 주세요.
@@ -184,13 +211,15 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 $ garigae config                       # 현재 설정 보기
 $ garigae config --expose EMAIL,PHONE  # 가리지 않고 노출
 $ garigae config --mask EMAIL          # 다시 가림
-$ garigae config --reset               # 모두 가림 (기본값)
+$ garigae config --reset               # 모두 가림 (기본값). 금칙어는 남음
+$ garigae config --word "프로젝트 가온"   # 금칙어 추가
+$ garigae config --unword "프로젝트 가온" # 금칙어 삭제
 ```
 
 설정 파일은 `~/.config/garigae/config.json`입니다(Windows는 `%APPDATA%\garigae\config.json`). 직접 고쳐도 됩니다.
 
 ```json
-{ "expose": ["EMAIL", "PHONE"] }
+{ "expose": ["EMAIL", "PHONE"], "words": ["프로젝트 가온"] }
 ```
 
 `GARIGAE_CONFIG` 환경 변수로 다른 경로를 지정할 수 있습니다. 저장소 안의 파일은 설정으로 읽지 않으므로, 내려받은 프로젝트가 보호를 몰래 끌 수 없습니다.
@@ -208,7 +237,10 @@ $ garigae config --reset               # 모두 가림 (기본값)
 | `EMAIL` | 이메일 | `kim@example.com` |
 | `RRN` | 주민등록번호·외국인등록번호 | `900101-1234567` |
 | `CARD` | 카드번호 | `4111 1111 1111 1111` |
+| `BRN` | 사업자등록번호 | `123-45-67891` |
+| `ACCOUNT` | 은행 이름이나 "계좌"가 앞뒤에 있는 계좌번호 | `국민은행 123456-01-234567` |
 | `PHONE` | 국내 휴대폰 번호 | `010-1234-5678`, `+82 10-1234-5678` |
+| `WORD` | 직접 정한 금칙어 (2~50자, 200개까지) | `프로젝트 가온` |
 
 ## pre-commit과 CI
 
@@ -238,7 +270,7 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 
 **모든 민감정보를 찾아내지는 못합니다.** 붙여넣기 전에 결과를 직접 확인하세요.
 
-- 이름, 주소, 계좌번호, 유선전화, 표에 없는 서비스의 키, `password=...` 같은 일반 비밀번호는 찾지 못합니다.
+- 이름, 주소, 유선전화, 은행 이름이나 "계좌" 같은 말이 옆에 없는 계좌번호, 표에 없는 서비스의 키, `password=...` 같은 일반 비밀번호는 찾지 못합니다.
 - 우연히 형식이 맞는 숫자를 가릴 수 있습니다.
 - 이미 유출된 키는 가려도 소용없습니다. 즉시 폐기하고 재발급하세요.
 
@@ -247,10 +279,10 @@ garigae는 규칙(정규식과 검증)으로만 찾는 작은 도구입니다. �
 **garigae** ("가리개", Korean for *cover*) masks secrets and personal data in text before it leaves your machine.
 
 - **Use it when** you paste logs or code into an AI chatbot, Slack or a GitHub issue, or when you want Claude Code to stop a prompt that contains a secret.
-- **Detects** private keys, JWTs, GitHub tokens, AWS keys, passwords in connection URLs, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked) and Korean mobile numbers.
+- **Detects** private keys, JWTs, GitHub tokens, AWS keys, passwords in connection URLs, emails, card numbers (Luhn-checked), Korean resident registration numbers (date-checked), business registration numbers (checksum-checked), bank account numbers next to a bank name or an account keyword, Korean mobile numbers, and forbidden words you define.
 - **Consistent placeholders**: the same value always becomes the same placeholder (`<EMAIL_1>`), so masked logs stay readable.
 - **Stays in-house**: detection runs locally and originals are never stored. Only the browser extension, and only when a report address is set, sends partially masked values to your own report server. No dependencies beyond the Python standard library.
-- **Configurable**: `garigae config --expose EMAIL` leaves a kind unmasked; the CLI and the plugin share the setting.
+- **Configurable**: `garigae config --expose EMAIL` leaves a kind unmasked, `--word` adds a forbidden word; the CLI and the plugin share the setting.
 
 ```console
 $ pip install git+https://github.com/MartinDog/garigae
@@ -259,13 +291,13 @@ $ garigae --clip               # mask the clipboard in place
 $ garigae --check src/*.py     # report locations only, exit 1 if anything is found
 ```
 
-A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [extension/](extension/README.md): it masks pasted text and blocks a send that still contains secrets. It is not yet on the Chrome Web Store.
+A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [extension/](extension/README.md): it masks pasted text and blocks a send that still contains secrets. Each kind can be masked, asked about or blocked, and placeholders in the reply can be turned back into the original values on that page. It is not yet on the Chrome Web Store.
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, plus company forbidden words) in the dashboard and the extensions pick it up. It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
 
-It is rule-based and does not find names, addresses, bank account numbers or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
+It is rule-based and does not find names, addresses, bank account numbers without such context, or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 
 ## 개발
 

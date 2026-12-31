@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 월간 보고서</title>
+<style nonce="{{nonce}}">
+{{paper}}
+  .sum { table-layout: fixed; }
+  .sum td { text-align: center; }
+  .sum strong { display: block; font-size: 22px; line-height: 1.3; }
+  .sign { width: auto; margin-left: auto; }
+  .sign td { min-width: 34mm; height: 12mm; }
+  /* 한 장에 들어가게 줄인다. */
+  @media print {
+    @page { margin: 11mm 14mm; }
+    body { font-size: 8.8pt; line-height: 1.42; }
+    .sheet h1 { font-size: 15pt; margin-bottom: 3mm; }
+    .sheet h2 { font-size: 10.5pt; margin: 3mm 0 1mm; }
+    .sheet p, .sheet ul, table { margin-bottom: 1mm; }
+    .sheet .small { font-size: 8pt; }
+    th, td { padding: .55mm 2mm; }
+    .sum strong { font-size: 13pt; }
+    .sign td { height: 9mm; }
+  }
+</style>
+</head>
+<body>
+<div class="tools">
+  <label>달 <select id="month"></select></label>
+  <label>회사 이름 <input id="company" maxlength="100" placeholder="예: 가리개상사"></label>
+  <div class="end">
+    <a class="button" href="/">현황판</a>
+    <button type="button" class="primary" id="print">인쇄 / PDF로 저장</button>
+  </div>
+  <p id="message" class="warn" role="alert" hidden></p>
+</div>
+
+<main class="sheet" id="sheet" hidden>
+  <h1>생성형 AI 민감정보 보호 월간 보고서</h1>
+  <table>
+    <tr><th>회사</th><td id="v-company"></td><th>대상 기간</th><td id="v-range"></td></tr>
+    <tr><th>작성일</th><td id="v-today"></td><th>사용 도구</th><td>garigae (오픈소스, MIT)</td></tr>
+  </table>
+
+  <h2>1. 요약</h2>
+  <table class="sum">
+    <tr>
+      <td>적용 계정<strong id="v-accounts"></strong></td>
+      <td>가리기<strong id="v-mask"></strong></td>
+      <td>물어보기<strong id="v-warn"></strong></td>
+      <td>막기<strong id="v-block"></strong></td>
+    </tr>
+  </table>
+  <p class="small">적용 계정은 이 기간에 브라우저 확장이 관리 서버에 접속한 계정의 수입니다. 물어보기는 직원에게 확인한 건수이며, 직원이 가리지 않고 보낸 것도 들어 있습니다. 나누는 기준은 탐지한 때 서버에 설정된 처리 방법입니다.</p>
+  <p class="small warn" id="partial" hidden></p>
+
+  <h2>2. 종류별 처리 방법과 건수</h2>
+  <table>
+    <thead><tr><th>종류</th><th>처리 방법</th><th class="num">가리기</th><th class="num">물어보기</th><th class="num">막기</th><th class="num">합계</th></tr></thead>
+    <tbody id="kinds"></tbody>
+    <tfoot id="total"></tfoot>
+  </table>
+  <p class="small" id="policy"></p>
+
+  <div class="keep">
+    <h2>3. 서비스별 건수</h2>
+    <table>
+      <thead><tr><th>서비스</th><th class="num">건수</th></tr></thead>
+      <tbody id="sites"></tbody>
+    </table>
+  </div>
+
+  <div class="keep">
+    <h2>4. 운영 방식</h2>
+    <ul>
+      <li>직원 PC의 브라우저 확장이 ChatGPT, Claude, Gemini, Copilot 웹 화면의 입력창을 검사하고, 위의 처리 방법대로 보내기 전에 처리합니다.</li>
+      <li>직원이 입력한 글의 원문과 민감정보의 전체 값은 관리 서버에 보내거나 저장하지 않습니다. 값은 <code>010-****-5678</code>처럼 일부만 남깁니다.</li>
+      <li id="keep"></li>
+    </ul>
+    <h2>5. 범위 밖</h2>
+    <ul>
+      <li>확장을 설치하지 않은 브라우저, 데스크톱 앱, 휴대폰, 위에 적지 않은 AI 서비스</li>
+      <li>첨부 파일과 이미지, 이름과 주소처럼 정해진 형식이 없는 정보</li>
+    </ul>
+    <p class="small">이 보고서는 도구가 기록한 내역을 집계한 것입니다. 모든 유출을 막았다거나 ISMS, ISMS-P 같은 인증을 받았다는 뜻이 아닙니다.</p>
+    <table class="sign"><tr><th>작성</th><td></td><th>확인</th><td></td></tr></table>
+  </div>
+</main>
+
+<script nonce="{{nonce}}">
+"use strict";
+const NAMES = {{names}};
+const ACTIONS = { mask: "가리기", warn: "물어보기", block: "막기", allow: "검사 안 함" };
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("ko-KR");
+const pad = (n) => String(n).padStart(2, "0");
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const korean = (day) => { const [y, m, d] = day.split("-").map(Number); return `${y}년 ${m}월 ${d}일`; };
+
+function row(cells, tag = "td") {
+  const tr = document.createElement("tr");
+  for (const [text, cls] of cells) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (cls) node.className = cls;
+    tr.append(node);
+  }
+  return tr;
+}
+function fail(text) {
+  $("message").textContent = text;
+  $("message").hidden = !text;
+}
+
+const now = new Date();
+for (let i = 0; i < 13; i += 1) {
+  const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+  $("month").append(new Option(`${d.getFullYear()}년 ${d.getMonth() + 1}월` + (i ? "" : " (진행 중)"), iso(d).slice(0, 7)));
+}
+$("month").selectedIndex = 1; // 끝난 달을 먼저 보여 준다.
+
+async function load() {
+  try {
+    const res = await fetch("/api/monthly?month=" + $("month").value, { cache: "no-store" });
+    if (res.status === 401) return location.assign("/login");
+    if (!res.ok) throw new Error((await res.json()).error || "서버 응답 " + res.status);
+    render(await res.json());
+    fail("");
+  } catch (e) {
+    $("sheet").hidden = true;
+    fail("보고서를 만들지 못했습니다. 서버가 켜져 있는지 확인하세요. (" + e.message + ")");
+  }
+}
+
+function render(data) {
+  const [y, m] = data.month.split("-").map(Number);
+  const first = data.month + "-01";
+  const today = iso(new Date());
+  const end = iso(new Date(y, m, 0));
+  const last = end < today ? end : today;
+  if (document.activeElement !== $("company")) $("company").value = data.company;
+  $("v-company").textContent = data.company || "(회사 이름을 위에 입력하세요)";
+  $("v-range").textContent = `${korean(first)} ~ ${korean(last)}`;
+  $("v-today").textContent = korean(today);
+  $("v-accounts").textContent = fmt(data.accounts) + "개";
+  for (const a of ["mask", "warn", "block"]) $("v-" + a).textContent = fmt(data.totals[a]) + "건";
+
+  const missing = !data.oldest || data.oldest > last;
+  $("partial").hidden = !missing && data.oldest <= first;
+  $("partial").textContent = missing
+    ? "이 기간에는 기록이 없습니다."
+    : `${korean(data.oldest)}부터의 기록만 있습니다. 그 전에는 서버를 쓰지 않았거나, 보관 기간이 지나 지워졌습니다.`;
+
+  const sum = (counts) => counts.mask + counts.warn + counts.block;
+  const numbers = (counts) => [counts.mask, counts.warn, counts.block, sum(counts)].map((n) => [fmt(n), "num"]);
+  $("kinds").replaceChildren(...data.categories.map((c) =>
+    row([[NAMES[c.name] || c.name], [ACTIONS[c.action]], ...numbers(c.counts)])));
+  $("total").replaceChildren(row([["합계"], [""], ...numbers(data.totals)]));
+  $("policy").textContent = "처리 방법은 이 기간의 마지막 날 기준입니다. "
+    + (data.words ? `회사가 정한 금칙어는 ${fmt(data.words)}개입니다. ` : "회사가 정한 금칙어는 없습니다. ")
+    + (data.policyChanges.length ? "처리 방법이나 금칙어를 바꾼 날: " + data.policyChanges.map((d) => korean(d).slice(6)).join(", ") : "이 기간에 처리 방법을 바꾸지 않았습니다.");
+  $("sites").replaceChildren(...(data.sites.length
+    ? data.sites.map((s) => row([[s.name || "(알 수 없음)"], [fmt(s.count), "num"]]))
+    : [row([["없음"], ["0", "num"]])]));
+  $("keep").textContent = data.keepDays
+    ? `내역은 ${fmt(data.keepDays)}일 동안 보관한 뒤 지웁니다.` : "내역은 지우지 않고 보관합니다.";
+  $("sheet").hidden = false;
+  document.title = `생성형 AI 민감정보 보호 월간 보고서 ${data.month}`;
+}
+
+$("month").addEventListener("change", load);
+$("company").addEventListener("change", async () => {
+  try {
+    const res = await fetch("/api/company", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: $("company").value }),
+    });
+    if (res.status === 401) return location.assign("/login");
+    if (!res.ok) throw new Error((await res.json()).error);
+    load();
+  } catch (e) {
+    fail("회사 이름을 저장하지 못했습니다. (" + e.message + ")");
+  }
+});
+$("print").addEventListener("click", () => print());
+load();
+</script>
+</body>
+</html>

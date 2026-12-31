@@ -3,7 +3,7 @@
   "properties": {
     "actions": {
       "title": "종류별로 할 일",
-      "description": "mask(가리기), warn(물어보기), block(막기), allow(그대로) 중에서 고릅니다. 적지 않은 종류는 가립니다.",
+      "description": "mask(가리기), warn(물어보기), block(막기), allow(검사 안 함) 중에서 고릅니다. 적지 않은 종류는 가립니다.",
       "type": "object",
       "properties": {
         "PRIVATE_KEY": {

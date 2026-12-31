@@ -4,6 +4,7 @@
 받는 것은 계정, 사이트, 종류, 일부만 보이는 값이다. 프롬프트 원문은 받지 않는다.
 처음 실행하면 브라우저의 설정 마법사에서 관리자 비밀번호와 받을 범위를 정한다.
 직원 PC에는 /join/<보고 키> 화면에서 보고 주소와 계정이 들어 있는 확장을 내려받아 넣는다.
+확장은 /policy/<보고 키>에서 종류별로 할 일과 금칙어를 받아 간다.
 """
 
 import argparse
@@ -33,13 +34,26 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import config
+from .rules import LABELS, clean_words
 
 MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
 RECENT = 200
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{0,31}\Z")
-# 현황판은 종류를 개인정보와 키·비밀번호의 두 묶음으로 나눠 색을 칠한다.
-PII = ("EMAIL", "RRN", "CARD", "PHONE")
+# 현황판은 종류를 개인·사업자 정보와 나머지의 두 묶음으로 나눠 색을 칠한다.
+PII = ("EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE")
+# 화면에 보여 줄 이름. 확장의 rules.js와 같다.
+NAMES = {
+    "PRIVATE_KEY": "개인키", "JWT": "JWT", "GITHUB_TOKEN": "GitHub 토큰", "AWS_KEY": "AWS 액세스 키 ID",
+    "AWS_SECRET": "AWS 시크릿 액세스 키", "URL_PASSWORD": "접속 URL의 비밀번호", "EMAIL": "이메일",
+    "RRN": "주민등록번호·외국인등록번호", "CARD": "카드번호", "BRN": "사업자등록번호",
+    "ACCOUNT": "계좌번호", "PHONE": "휴대폰 번호", "WORD": "금칙어",
+}
+# 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
+ACTIONS = ("mask", "warn", "block", "allow")
+ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기"}
+# 하루에 기억할 계정 수. 보고 주소를 아는 사람이 저장소를 채우지 못하게 한다.
+MAX_ACCOUNTS = 2000
 # 로그인에 10번 실패한 주소는 5분 동안 받지 않는다.
 MAX_FAILURES = 10
 LOCK_SECONDS = 300
@@ -80,6 +94,25 @@ def parse_report(body: bytes) -> Tuple[str, str, List[Tuple[str, str]]]:
     return _clean(data.get("account", ""), 100), _clean(data.get("site", ""), 100), findings
 
 
+def clean_policy(data: dict) -> dict:
+    """관리 화면이나 저장된 파일의 정책을 확인한다. 적지 않은 종류는 가린다."""
+    actions = data.get("actions", {})
+    words = data.get("words", [])
+    if not isinstance(actions, dict) or not isinstance(words, list):
+        raise ValueError("정책의 형식이 올바르지 않습니다.")
+    if any(label not in LABELS or action not in ACTIONS for label, action in actions.items()):
+        raise ValueError("모르는 종류나 처리 방법이 있습니다.")
+    return {"actions": {label: actions.get(label, "mask") for label in LABELS}, "words": clean_words(words)}
+
+
+def month_range(month: str) -> Tuple[datetime, datetime]:
+    """'2026-12'를 그 달의 첫날과 다음 달의 첫날로 바꾼다."""
+    if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", month):
+        raise ValueError("달의 형식이 올바르지 않습니다.")
+    first = datetime(int(month[:4]), int(month[5:]), 1)
+    return first, (first + timedelta(days=32)).replace(day=1)
+
+
 def extension_dir() -> Path:
     """설치한 패키지에는 확장이 함께 들어 있다. 저장소에서 바로 실행하면 저장소의 폴더를 쓴다."""
     bundled = PAGES / "extension"
@@ -116,7 +149,20 @@ class Store:
                 "account TEXT NOT NULL, site TEXT NOT NULL, ip TEXT NOT NULL, "
                 "category TEXT NOT NULL, value TEXT NOT NULL)"
             )
+            if "action" not in [row[1] for row in self.db.execute("PRAGMA table_info(finding)")]:
+                # 예전 버전의 내역은 모두 가린 것이다.
+                self.db.execute("ALTER TABLE finding ADD COLUMN action TEXT NOT NULL DEFAULT 'mask'")
             self.db.execute("CREATE INDEX IF NOT EXISTS finding_ts ON finding (ts)")
+            # 그날 확장이 정책을 받아 가거나 보고한 계정
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS active ("
+                "day TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY (day, account))"
+            )
+            # 정책을 바꾼 기록. 금칙어는 개수만 남긴다.
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS policy_log ("
+                "ts INTEGER NOT NULL, actions TEXT NOT NULL, words INTEGER NOT NULL)"
+            )
         self.purge()
 
     def close(self) -> None:
@@ -131,18 +177,48 @@ class Store:
                 self.db.execute(
                     "DELETE FROM finding WHERE ts < ?", (int(now) - self.keep_days * 86400,)
                 )
+                self.db.execute(
+                    "DELETE FROM active WHERE day < ?", (self._day(now - self.keep_days * 86400),)
+                )
+
+    @staticmethod
+    def _day(ts: float) -> str:
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+    def touch(self, account: str, now: Optional[float] = None) -> None:
+        """오늘 확장을 쓴 계정으로 적어 둔다."""
+        if not account:
+            return
+        day = self._day(time.time() if now is None else now)
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO active SELECT ?, ? "
+                "WHERE (SELECT COUNT(*) FROM active WHERE day = ?) < ?",
+                (day, account, day, MAX_ACCOUNTS),
+            )
+
+    def log_policy(self, policy: dict, now: Optional[float] = None) -> None:
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO policy_log VALUES (?, ?, ?)",
+                (int(time.time() if now is None else now), json.dumps(policy["actions"]),
+                 len(policy["words"])),
+            )
 
     def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str]],
-            now: Optional[float] = None) -> None:
+            now: Optional[float] = None, actions: Optional[Dict[str, str]] = None) -> None:
+        """actions는 지금 서버의 정책이다. 확장은 어떻게 처리했는지 따로 보내지 않는다."""
         now = time.time() if now is None else now
         if now - self.purged > 86400:
             self.purge(now)
+        self.touch(account, now)
         event = secrets.token_hex(8)
+        done = {c: a for c, a in (actions or {}).items() if a in ACTION_NAMES}
         with self.lock, self.db:
             self.db.executemany(
-                "INSERT INTO finding (ts, event, account, site, ip, category, value) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [(int(now), event, account, site, ip, c, v) for c, v in findings],
+                "INSERT INTO finding (ts, event, account, site, ip, category, value, action) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(int(now), event, account, site, ip, c, v, done.get(c, "mask")) for c, v in findings],
             )
 
     def seen(self, account: str, since: int) -> bool:
@@ -167,7 +243,7 @@ class Store:
         where, args = self._where(since, filters)
         return self._query(
             "SELECT strftime('%Y-%m-%d %H:%M', ts, 'unixepoch', 'localtime'), "
-            "account, site, category, value, ip FROM finding"
+            "account, site, category, value, ip, action FROM finding"
             + where + " ORDER BY ts DESC, id DESC LIMIT ?",
             args + [limit],
         )
@@ -225,9 +301,51 @@ class Store:
                 "site": options("site"),
             },
             "recent": [
-                dict(zip(("time", "account", "site", "category", "value", "ip"), row))
+                dict(zip(("time", "account", "site", "category", "value", "ip", "action"), row))
                 for row in self.rows(since, filters, RECENT)
             ],
+        }
+
+
+    def monthly(self, month: str) -> dict:
+        """한 달의 집계. 거래처에 낼 수 있게 계정 이름과 값은 넣지 않는다."""
+        first, last = month_range(month)
+        span = [int(first.timestamp()), int(last.timestamp())]
+        where = " FROM finding WHERE ts >= ? AND ts < ?"
+        counts = {
+            (category, action): count for category, action, count in self._query(
+                "SELECT category, action, COUNT(*)" + where + " GROUP BY 1, 2", span)
+        }
+        days = [first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")]
+        accounts = self._query(
+            "SELECT COUNT(DISTINCT account) FROM active WHERE day >= ? AND day < ?", days)[0][0]
+        before = self._query(
+            "SELECT ts, actions, words FROM policy_log WHERE ts < ? ORDER BY ts DESC, rowid DESC LIMIT 1",
+            [span[1]])
+        changes = self._query(
+            "SELECT DISTINCT date(ts, 'unixepoch', 'localtime') FROM policy_log "
+            "WHERE ts >= ? AND ts < ? ORDER BY 1", span)
+        oldest = self._query(
+            "SELECT MIN(d) FROM (SELECT MIN(day) AS d FROM active "
+            "UNION ALL SELECT date(MIN(ts), 'unixepoch', 'localtime') FROM finding)", [])[0][0]
+        # 기록하기 전에는 모두 가렸다.
+        actions = json.loads(before[0][1]) if before else {}
+        extra = sorted({category for category, _ in counts} - set(LABELS))
+        return {
+            "month": month,
+            "accounts": accounts,
+            "totals": {a: sum(n for (_, b), n in counts.items() if a == b) for a in ACTION_NAMES},
+            "categories": [
+                {"name": label, "action": actions.get(label, "mask"),
+                 "counts": {a: counts.get((label, a), 0) for a in ACTION_NAMES}}
+                for label in LABELS + extra
+            ],
+            "sites": [{"name": name, "count": count} for name, count in self._query(
+                "SELECT site, COUNT(*)" + where + " GROUP BY 1 ORDER BY 2 DESC, 1", span)],
+            "words": before[0][2] if before else 0,
+            "policyChanges": [row[0] for row in changes],
+            # 이 날보다 앞의 기록은 없다. 서버를 늦게 설치했거나 보관 기간이 지나 지워졌다.
+            "oldest": oldest,
         }
 
 
@@ -272,7 +390,7 @@ def save_settings(directory: Path, data: dict) -> None:
     # 처음부터 소유자만 읽을 수 있게 만든다.
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(data, indent=2) + "\n")
+        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def _lock_path(directory: Path) -> Path:
@@ -365,6 +483,24 @@ class App:
     @property
     def report_url(self) -> str:
         return self.url("/report/" + self.settings["report_key"], external=True)
+
+    @property
+    def policy(self) -> dict:
+        saved = self.settings.get("policy")
+        try:
+            return clean_policy(saved if isinstance(saved, dict) else {})
+        except ValueError:
+            return clean_policy({})  # 손으로 고치다 틀렸으면 안전하게 모두 가린다.
+
+    def set_policy(self, policy: dict) -> None:
+        self.settings["policy"] = policy
+        save_settings(self.directory, self.settings)
+        self.store.log_policy(policy)
+
+    @property
+    def company(self) -> str:
+        value = self.settings.get("company")
+        return value if isinstance(value, str) else ""
 
     @property
     def join_url(self) -> str:
@@ -478,9 +614,11 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, name: str) -> None:
         nonce = secrets.token_urlsafe(16)
         html = (PAGES / name).read_text("utf-8")
-        for sheet in ("theme", "wizard"):  # 현황판과 로그인은 theme, 마법사는 wizard를 쓴다.
+        # 현황판과 로그인은 theme, 마법사는 wizard, 인쇄할 문서는 paper를 쓴다.
+        for sheet in ("theme", "wizard", "paper"):
             if "{{%s}}" % sheet in html:
                 html = html.replace("{{%s}}" % sheet, (PAGES / (sheet + ".css")).read_text("utf-8"))
+        html = html.replace("{{names}}", json.dumps(NAMES, ensure_ascii=False))
         html = html.replace("{{nonce}}", nonce)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
             "Content-Security-Policy":
@@ -573,6 +711,15 @@ class Handler(BaseHTTPRequestHandler):
                 "keepDaysFixed": app.fixed_keep_days is not None,
                 "minPassword": MIN_PASSWORD,
             })
+        if url.path.startswith("/policy/"):
+            if not self._key_ok(url.path[len("/policy/"):]):
+                return self._send(404, b"not found")
+            try:
+                app.store.touch(_clean(query.get("account", [""])[0], 100))
+            except ValueError:
+                pass
+            # 확장의 백그라운드가 읽을 수 있게 한다. 주소를 아는 사람만 읽는다.
+            return self._json(200, app.policy, {"Access-Control-Allow-Origin": "*"})
         if url.path.startswith("/join/"):
             return self._join(url.path[len("/join/"):], query)
         if url.path == "/login":
@@ -583,11 +730,21 @@ class Handler(BaseHTTPRequestHandler):
             if not app.configured:
                 return self._redirect("/setup")
             return self._page("dashboard.html") if self._signed_in() else self._redirect("/login")
-        if url.path not in ("/api/data", "/export.csv"):
+        if url.path in ("/policy", "/monthly", "/notice"):
+            return self._page(url.path[1:] + ".html") if self._signed_in() else self._redirect("/login")
+        if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv"):
             return self._send(404, b"not found")
         if not self._signed_in():
             return self._json(401, {"error": "로그인이 필요합니다."})
 
+        if url.path == "/api/policy":
+            return self._json(200, self._about())
+        if url.path == "/api/monthly":
+            try:
+                data = app.store.monthly(query.get("month", [""])[0])
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            return self._json(200, dict(data, keepDays=app.keep_days, company=app.company))
         days, filters = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters)
@@ -599,8 +756,9 @@ class Handler(BaseHTTPRequestHandler):
                     .replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["시각", "계정", "사이트", "종류", "값(일부)", "IP"])
+        writer.writerow(["시각", "계정", "사이트", "종류", "값(일부)", "IP", "처리"])
         for row in app.store.rows(since, filters):
+            row = row[:-1] + (ACTION_NAMES.get(row[-1], row[-1]),)
             # 엑셀이 값을 수식으로 실행하지 않게 한다.
             writer.writerow(["'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in row])
         return self._send(200, out.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
@@ -649,6 +807,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._setup()
         if path == "/api/control":
             return self._control()
+        if path in ("/api/policy", "/api/company"):
+            return self._save(path)
 
         prefix, _, key = path.rpartition("/")
         if prefix != "/report" or not self._key_ok(key):
@@ -660,8 +820,30 @@ class Handler(BaseHTTPRequestHandler):
             account, site, findings = parse_report(body)
         except (ValueError, UnicodeDecodeError):
             return self._send(400, b"bad report")
-        app.store.add(account, site, self.client_address[0], findings)
+        app.store.add(account, site, self.client_address[0], findings, actions=app.policy["actions"])
         return self._send(204)
+
+    def _about(self) -> dict:
+        app = self.app
+        return dict(app.policy, labels=LABELS, company=app.company, keepDays=app.keep_days)
+
+    def _save(self, path: str) -> None:
+        """로그인한 관리자가 정책이나 회사 이름을 바꾼다."""
+        app = self.app
+        data = self._form()
+        if data is None:
+            return None
+        if not self._signed_in():
+            return self._json(401, {"error": "로그인이 필요합니다."})
+        try:
+            if path == "/api/policy":
+                app.set_policy(clean_policy(data))
+            else:
+                app.settings["company"] = _clean(data.get("company"), 100)
+                save_settings(app.directory, app.settings)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        return self._json(200, self._about())
 
     def _login(self) -> None:
         app = self.app

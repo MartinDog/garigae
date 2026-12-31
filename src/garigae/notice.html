@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 직원 고지·동의서</title>
+<style nonce="{{nonce}}">
+{{paper}}
+  .choice { margin: 4mm 0; }
+  .choice span { margin-right: 10mm; }
+  .signs { margin-top: 8mm; text-align: right; line-height: 2.4; }
+</style>
+</head>
+<body>
+<div class="tools">
+  <label>회사 이름 <input id="company" maxlength="100" placeholder="예: 가리개상사"></label>
+  <div class="end">
+    <a class="button" href="/">현황판</a>
+    <button type="button" class="primary" id="print">인쇄 / PDF로 저장</button>
+  </div>
+  <p>노란 칸은 눌러서 고칠 수 있습니다. 고친 내용은 저장되지 않으니 바로 인쇄하세요.</p>
+  <p class="warn"><strong>법률 자문이 아닌 초안입니다.</strong> 쓰기 전에 노무사나 변호사의 검토를 받으세요. 상시 30인 이상이면 노사협의회 협의가 필요한지도 확인하세요.</p>
+  <p id="message" class="warn" role="alert" hidden></p>
+</div>
+
+<main id="sheets" hidden>
+<section class="sheet">
+  <h1>생성형 AI 이용 보호 프로그램 안내</h1>
+  <p><strong data-company></strong>은(는) 직원이 ChatGPT 같은 생성형 AI를 안전하게 쓸 수 있도록, 민감정보가 밖으로 나가기 전에 가리는 프로그램을 도입합니다. 무엇을 하고 무엇을 하지 않는지 아래와 같이 알려 드립니다.</p>
+
+  <h2>1. 목적</h2>
+  <p contenteditable="plaintext-only">고객과 직원의 개인정보, 회사의 비밀번호와 기밀이 생성형 AI 서비스에 입력되어 유출되는 것을 막기 위함입니다. 근무 태도나 성과를 평가하는 데 쓰지 않습니다.</p>
+
+  <h2>2. 동작 방식</h2>
+  <p>업무용 PC의 브라우저에 설치한 확장이 ChatGPT, Claude, Gemini, Copilot 웹 화면에서만 동작합니다. 입력창에서 아래 종류를 찾으면 정해진 대로 처리합니다. 가린 값은 그 PC의 화면에서만 다시 볼 수 있습니다.</p>
+  <table><thead><tr><th>처리 방법</th><th>종류</th></tr></thead><tbody id="actions"></tbody></table>
+
+  <h2>3. 회사가 기록하는 것과 기록하지 않는 것</h2>
+  <table>
+    <tr><th>기록하는 것</th><td>설치할 때 적은 이름(계정), AI 서비스의 주소, 찾은 민감정보의 종류, 일부만 보이는 값(예: 010-****-5678), PC의 IP 주소, 받은 시각, 확장이 서버에 접속한 날짜</td></tr>
+    <tr><th>기록하지 않는 것</th><td>입력한 글의 원문, AI의 답변, 민감정보의 전체 값, 다른 웹사이트의 방문 기록, 화면 캡처, 키보드 입력</td></tr>
+  </table>
+
+  <h2>4. 보관과 열람</h2>
+  <ul>
+    <li><span id="keep"></span> <span contenteditable="plaintext-only">회사 안의 PC에 보관하며 외부에 넘기지 않습니다.</span></li>
+    <li>볼 수 있는 사람: <span contenteditable="plaintext-only">대표이사, 개인정보 보호책임자(이름을 적으세요)</span></li>
+    <li>거래처나 기관에 보안 현황을 제출할 때는 이름과 값을 뺀 건수만 씁니다.</li>
+  </ul>
+
+  <h2>5. 직원의 권리</h2>
+  <p>자신에 관한 기록을 보여 달라고 하거나, 고치거나 지우거나 처리를 멈춰 달라고 요청할 수 있습니다. 담당자: <span contenteditable="plaintext-only">(이름, 연락처를 적으세요)</span></p>
+  <p>시행일: <span contenteditable="plaintext-only">20__년 __월 __일</span></p>
+</section>
+
+<section class="sheet">
+  <h1>개인정보 수집·이용 동의서</h1>
+  <p><strong data-company></strong>은(는) 생성형 AI 이용 보호 프로그램을 운영하면서 아래와 같이 개인정보를 수집·이용하려고 합니다. 내용을 읽고 동의 여부를 정해 주세요.</p>
+  <table>
+    <tr><th>수집·이용 목적</th><td>생성형 AI 서비스로 개인정보와 회사 기밀이 유출되는 것을 막고, 보호 조치의 현황을 확인하기 위함</td></tr>
+    <tr><th>수집하는 항목</th><td>이름(계정), 이용한 AI 서비스의 주소, 찾은 민감정보의 종류와 일부만 보이는 값, PC의 IP 주소, 받은 시각, 확장이 서버에 접속한 날짜</td></tr>
+    <tr><th>보유·이용 기간</th><td id="period"></td></tr>
+    <tr><th>거부할 권리와 불이익</th><td contenteditable="plaintext-only">동의하지 않을 수 있습니다. 동의하지 않으면 업무용 PC에서 생성형 AI 서비스를 쓰는 것이 제한될 수 있으며, 그 밖의 불이익은 없습니다.</td></tr>
+  </table>
+  <p class="choice"><span>□ 동의합니다</span><span>□ 동의하지 않습니다</span></p>
+  <p>본인은 앞의 '생성형 AI 이용 보호 프로그램 안내'를 받아 읽었습니다.</p>
+  <div class="signs">
+    <div>20<span class="blank"></span></div>
+    <div>부서 <span class="blank"></span></div>
+    <div>이름 <span class="blank"></span> (서명)</div>
+  </div>
+  <p><strong data-company></strong> 귀중</p>
+</section>
+</main>
+
+<script nonce="{{nonce}}">
+"use strict";
+const NAMES = {{names}};
+const ACTIONS = {
+  mask: "가리기: <PHONE_1> 같은 표시로 바꿔서 보냅니다",
+  warn: "물어보기: 가릴지 그대로 보낼지 직원에게 묻습니다",
+  block: "막기: 지우기 전에는 보내지 않습니다",
+};
+const $ = (id) => document.getElementById(id);
+function fail(text) {
+  $("message").textContent = text;
+  $("message").hidden = !text;
+}
+
+function render(data) {
+  if (document.activeElement !== $("company")) $("company").value = data.company;
+  for (const node of document.querySelectorAll("[data-company]")) node.textContent = data.company || "(회사 이름)";
+  $("actions").replaceChildren(...Object.entries(ACTIONS).flatMap(([action, text]) => {
+    // 금칙어를 정하지 않았으면 종류에서 뺀다.
+    const kinds = data.labels.filter((label) => data.actions[label] === action && (label !== "WORD" || data.words.length));
+    if (!kinds.length) return [];
+    const tr = document.createElement("tr");
+    for (const value of [text, kinds.map((k) => (k === "WORD" ? "회사가 정한 금칙어" : NAMES[k])).join(", ")]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    return [tr];
+  }));
+  const days = data.keepDays.toLocaleString("ko-KR");
+  $("keep").textContent = data.keepDays ? `기록은 ${days}일이 지나면 지웁니다.` : "기록을 지우는 기한을 정하지 않았습니다.";
+  $("period").textContent = data.keepDays ? `수집한 날부터 ${days}일` : "(보관 기간을 정하세요. 지금 서버는 기록을 지우지 않습니다)";
+  $("sheets").hidden = false;
+}
+
+async function call(path, body) {
+  try {
+    const res = await fetch(path, body
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { cache: "no-store" });
+    if (res.status === 401) return location.assign("/login");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "서버 응답 " + res.status);
+    render(data);
+    fail("");
+  } catch (e) {
+    fail("서버와 통신하지 못했습니다. (" + e.message + ")");
+  }
+}
+$("company").addEventListener("change", () => call("/api/company", { company: $("company").value }));
+$("print").addEventListener("click", () => print());
+call("/api/policy");
+</script>
+</body>
+</html>

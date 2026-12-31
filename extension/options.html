@@ -22,7 +22,7 @@
     <h1>garigae 설정</h1>
     <form id="form">
       <h2>종류별로 할 일 <span class="locked" data-locked="actions" hidden>(관리자가 정함)</span></h2>
-      <p class="note">가리기: 표시로 바꿔서 보냅니다. 물어보기: 보낼 때 가릴지 묻습니다. 막기: 지우기 전에는 보내지 않습니다. 그대로: 검사하지 않습니다.</p>
+      <p class="note">가리기: 표시로 바꿔서 보냅니다. 물어보기: 보낼 때 가릴지 묻습니다. 막기: 지우기 전에는 보내지 않습니다. 검사 안 함: 찾지 않고 그대로 보냅니다.</p>
       <div id="kinds"></div>
 
       <h2>금칙어</h2>
@@ -37,7 +37,7 @@
       <label>보고 주소
         <input type="url" id="reportUrl" placeholder="비우면 보내지 않습니다" />
       </label>
-      <p class="note">가릴 때마다 계정, 사이트, 종류, 일부만 보이는 값(예: k***@example.com)을 이 주소로 보냅니다. 입력한 글 전체와 값 전체는 보내지 않습니다.</p>
+      <p class="note">찾을 때마다 계정, 사이트, 종류, 일부만 보이는 값(예: k***@example.com)을 이 주소로 보냅니다. 회사 정책을 받아 올 때는 계정만 보냅니다. 입력한 글 전체와 값 전체는 보내지 않습니다.</p>
 
       <button type="submit">저장</button> <span id="saved" role="status"></span>
     </form>
