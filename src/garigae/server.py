@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, backup, config, tls
-from .rules import LABELS, MAX_WORDS, clean_words
+from .rules import COMBOS, LABELS, MAX_LIMIT, MAX_WORDS, MIN_LIMIT, PERSONAL, clean_words
 
 MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
@@ -125,6 +125,14 @@ PRESETS = [
      "actions": {"PRIVATE_KEY": "block", "EMAIL": "warn"},
      "note": "개인키는 막고 나머지 키와 비밀번호는 가립니다. 코드와 로그에 흔한 이메일 주소는 가릴지 묻습니다."},
 ]
+# 조합 정책의 이름. 확장의 COMBO_NAMES와 같다.
+COMBO_NAMES = {
+    "contact": "이름과 연락처(전화번호, 이메일)",
+    "account": "이름과 계좌번호",
+    "id": "이름과 주민등록번호·여권번호·운전면허번호",
+}
+# 정책을 바꿀 때 보여 주는 지난 기록의 기간.
+IMPACT_DAYS = 30
 # 보안 점검을 이만큼 하지 않으면 종으로 알린다.
 CHECKUP_DAYS = 30
 # 점검할 때 관리자가 직접 확인하는 것. 서버가 알 수 없는 것들이다.
@@ -277,8 +285,17 @@ def clean_policy(data: dict) -> dict:
         raise ValueError("첨부 파일을 다루는 방법이 올바르지 않습니다.")
     if any(label not in LABELS or action not in ACTIONS for label, action in actions.items()):
         raise ValueError("모르는 종류나 처리 방법이 있습니다.")
+    # 한 번에 보내는 개인정보가 limit건 이상이면 막는다. 0이면 쓰지 않는다.
+    limit = data.get("limit", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not (limit == 0 or MIN_LIMIT <= limit <= MAX_LIMIT):
+        raise ValueError(f"한 번에 보낼 수 있는 개인정보의 수는 {MIN_LIMIT}에서 {MAX_LIMIT} 사이로 정하세요. 쓰지 않으려면 비워 두세요.")
+    # 이름과 같은 줄에 있으면 막을 종류의 묶음.
+    combos = data.get("combos", [])
+    if not isinstance(combos, list) or any(not isinstance(name, str) or name not in COMBOS for name in combos):
+        raise ValueError("모르는 조합이 있습니다.")
     policy = {"actions": {label: actions.get(label, "mask") for label in LABELS},
-              "files": files, "words": clean_words(words), "books": clean_books(data.get("books", []))}
+              "files": files, "words": clean_words(words), "books": clean_books(data.get("books", [])),
+              "limit": limit, "combos": [name for name in COMBOS if name in combos]}
     # 확장은 금칙어를 MAX_WORDS개까지만 받는다. 넘으면 뒤의 말이 조용히 빠지므로 저장할 때 막는다.
     for account in [""] + sorted({account for book in policy["books"] for account in book["to"]}):
         count = len(words_for(policy, account, personal=True))
@@ -616,6 +633,25 @@ class Store:
         with self.lock:
             return self.db.execute(sql, args).fetchall()
 
+    def impact(self, days: int, now: Optional[float] = None) -> dict:
+        """지난 days일의 기록에서 종류마다 그 종류가 들어 있던 보고의 수와 계정의 수, 보고 하나에 든 개인정보의 수.
+
+        정책을 바꾸기 전에 얼마나 자주 나오던 것인지 보여 주려는 것이다. 보고 하나는 대체로 전송 한 번이다.
+        sizes는 {개인정보의 수: 그런 보고의 수}. 같은 값이 여러 번 나온 것도 따로 센 것이다.
+        """
+        since = int((time.time() if now is None else now) - days * 86400)
+        kinds = {
+            category: {"sends": sends, "accounts": accounts, "findings": findings}
+            for category, sends, accounts, findings in self._query(
+                "SELECT category, COUNT(DISTINCT event), COUNT(DISTINCT NULLIF(account, '')), COUNT(*) "
+                "FROM finding WHERE ts >= ? GROUP BY category", [since])
+        }
+        marks = ", ".join("?" * len(PERSONAL))
+        sizes = self._query(
+            f"SELECT n, COUNT(*) FROM (SELECT COUNT(*) AS n FROM finding WHERE ts >= ? AND category IN ({marks}) "
+            "GROUP BY event) GROUP BY n", [since, *PERSONAL])
+        return {"days": days, "kinds": kinds, "sizes": {str(n): events for n, events in sizes}}
+
     def rows(self, since: int, filters: Dict[str, str], limit: int = -1, until: Optional[int] = None) -> list:
         where, args = self._where(since, filters, until=until)
         return self._query(
@@ -815,6 +851,13 @@ def policy_changes(before: dict, after: dict) -> str:
     ]
     if before["files"] != after["files"]:
         parts.append(f"첨부 파일: {FILE_NAMES[before['files']]} → {FILE_NAMES[after['files']]}")
+    limit = lambda n: f"{n}건 이상 막기" if n else "쓰지 않음"  # noqa: E731
+    if before.get("limit", 0) != after.get("limit", 0):
+        parts.append(f"한 번에 보내는 개인정보: {limit(before.get('limit', 0))} → {limit(after.get('limit', 0))}")
+    for name in COMBOS:
+        was_on, now_on = name in before.get("combos", []), name in after.get("combos", [])
+        if was_on != now_on:
+            parts.append(f"{COMBO_NAMES[name]}가 같은 줄에 있으면 막기: {'켬' if now_on else '끔'}")
     old, new = set(before["words"]), set(after["words"])
     if old != new:
         parts.append(f"금칙어 {len(old)}개 → {len(new)}개 (추가 {len(new - old)}, 삭제 {len(old - new)})")
@@ -1151,7 +1194,8 @@ class App:
         """
         policy = self.policy
         return {"actions": policy["actions"], "files": policy["files"],
-                "words": words_for(policy, account, personal), "collect": self.collect}
+                "words": words_for(policy, account, personal), "collect": self.collect,
+                "limit": policy["limit"], "combos": policy["combos"]}
 
     @property
     def sent_policy(self) -> dict:
@@ -1746,14 +1790,21 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in ("/policy", "/checkup") and not self._is_admin():
                 return self._redirect("/")
             return self._inside(url.path[1:] + ".html")
-        if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv",
-                            "/api/admin", "/api/audit", "/audit.csv", "/api/alerts", "/api/checkup"):
+        if url.path not in ("/api/data", "/api/policy", "/api/monthly", "/export.csv", "/api/admin", "/api/audit",
+                            "/audit.csv", "/api/alerts", "/api/checkup", "/api/impact", "/rules.js"):
             return self._send(404, b"not found")
         session = self._session()
         if not session:
             return self._json(401, {"error": "로그인이 필요합니다."})
-        if url.path in ("/api/audit", "/audit.csv", "/api/checkup") and not self._is_admin():
+        if url.path in ("/api/audit", "/audit.csv", "/api/checkup", "/api/impact", "/rules.js") and not self._is_admin():
             return self._json(403, {"error": NOT_ADMIN})
+        if url.path == "/rules.js":
+            # 정책 화면의 "시험해 보기"가 확장과 똑같은 규칙으로 관리자의 브라우저 안에서 검사한다.
+            return self._send(200, (extension_dir() / "rules.js").read_bytes(), "text/javascript; charset=utf-8")
+        if url.path == "/api/impact":
+            # 내역을 그보다 짧게 두는 회사에서는 남아 있는 날만큼만 센다.
+            days = min(IMPACT_DAYS, app.keep_days) if app.keep_days > 0 else IMPACT_DAYS
+            return self._json(200, app.store.impact(days))
         if url.path == "/api/checkup":
             return self._json(200, self._checkup())
 
@@ -1991,7 +2042,8 @@ class Handler(BaseHTTPRequestHandler):
         # 받을 PC로 고를 수 있는 것은 PC별 주소로 설치한 계정뿐이다.
         accounts = sorted({d["name"] for d in app.store.devices() if not d["shared"]})
         presets = [dict(preset_policy(p), id=p["id"], name=p["name"], note=p["note"]) for p in PRESETS]
-        return dict(about, accounts=accounts, presets=presets, maxWords=MAX_WORDS, maxBooks=MAX_BOOKS, bigBook=BIG_BOOK)
+        return dict(about, accounts=accounts, presets=presets, maxWords=MAX_WORDS, maxBooks=MAX_BOOKS, bigBook=BIG_BOOK,
+                    comboNames=COMBO_NAMES, personal=list(PERSONAL), minLimit=MIN_LIMIT, maxLimit=MAX_LIMIT)
 
     def _users(self, path: str) -> None:
         """사용자를 관리하거나 자기 비밀번호를 바꾼다."""

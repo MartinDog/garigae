@@ -835,7 +835,7 @@ class Join(Http):
         self.assertEqual(deploy["account"], "김철수")
         # 지금의 회사 정책이 들어 있어, 서버에서 처음 받기 전에도 그대로 가린다.
         self.assertEqual(deploy["policy"], dict(self.app.sent_policy, version=self.app.policy_version))
-        self.assertEqual(sorted(deploy["policy"]), ["actions", "collect", "files", "version", "words"])
+        self.assertEqual(sorted(deploy["policy"]), ["actions", "collect", "combos", "files", "limit", "version", "words"])
         self.assertEqual(sorted(deploy), ["account", "policy", "reportUrl"])
         # 내려받을 때마다 다른 키를 내준다. 키 자체는 저장하지 않는다.
         other = json.loads(self.unzip(self.join + "/extension.zip?account=kim").read("garigae-extension/deploy.json"))
@@ -1051,7 +1051,7 @@ class Books(Http):
         self.assertEqual(others["words"], ["공통어", "사내망"])
         self.assertNotEqual(mine["version"], others["version"])
         # 확장은 묶음의 이름도, 누가 받는지도 알지 못한다.
-        self.assertEqual(sorted(mine), ["actions", "collect", "files", "version", "words"])
+        self.assertEqual(sorted(mine), ["actions", "collect", "combos", "files", "limit", "version", "words"])
         # 공용 주소에서는 이름을 확장이 알려 준다. kim이라고 해도 주지 않는다.
         self.assertEqual(self.fetch(self.report_url, "?account=kim"), others)
         # 새로 내려받는 설치 파일에도 그 PC가 받을 말만 넣는다.
@@ -1250,7 +1250,7 @@ class Policy(Http):
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         policy = json.loads(body)
         self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": [],
-                                  "collect": "detail", "version": self.app.policy_version})
+                                  "collect": "detail", "limit": 0, "combos": [], "version": self.app.policy_version})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
     def test_admin_changes_it(self):
@@ -1292,6 +1292,80 @@ class Policy(Http):
                 self.assertEqual(status, 400)
                 self.assertTrue(json.loads(body)["error"])
         self.assertNotIn("policy", self.app.settings)
+
+    def test_count_and_combination_rules(self):
+        self.login()
+        before = self.app.policy_version
+        status, _, body = self.request("/api/policy", json_body={"limit": 10, "combos": ["id", "contact"]})
+        self.assertEqual(status, 200)
+        about = json.loads(body)
+        self.assertEqual((about["limit"], about["combos"]), (10, ["contact", "id"]))
+        self.assertEqual(sorted(about["comboNames"]), sorted(server.COMBOS))
+        self.assertEqual((about["minLimit"], about["maxLimit"], about["personal"]), (2, 1000, list(server.PERSONAL)))
+        # 확장이 받아 가고, 정책의 번호도 바뀐다.
+        policy = json.loads(self.request(self.policy_url + "?account=lee")[2])
+        self.assertEqual((policy["limit"], policy["combos"]), (10, ["contact", "id"]))
+        self.assertNotEqual(policy["version"], before)
+        self.request("/api/policy", json_body={"limit": 0, "combos": ["contact", "id"], "actions": {"PHONE": "warn"}})
+        details = [row["detail"] for row in json.loads(self.request("/api/audit")[2])["rows"] if row["event"] == "policy"]
+        self.assertEqual(details[:2], [
+            "전화번호: 가리기 → 물어보기, 한 번에 보내는 개인정보: 10건 이상 막기 → 쓰지 않음",
+            "한 번에 보내는 개인정보: 쓰지 않음 → 10건 이상 막기, 이름과 연락처(전화번호, 이메일)가 같은 줄에 있으면 막기: 켬, "
+            "이름과 주민등록번호·여권번호·운전면허번호가 같은 줄에 있으면 막기: 켬"])
+        for bad in ({"limit": 1}, {"limit": 1001}, {"limit": -5}, {"limit": "10"}, {"limit": 2.5}, {"limit": True},
+                    {"combos": "contact"}, {"combos": ["nope"]}, {"combos": [1]}):
+            with self.subTest(str(bad)):
+                status, _, body = self.request("/api/policy", json_body=bad)
+                self.assertEqual(status, 400)
+                self.assertTrue(json.loads(body)["error"])
+        # 예전에 저장한 정책에는 이 항목이 없다. 그때는 쓰지 않는 것이다.
+        self.app.settings["policy"] = {"actions": {"PHONE": "block"}}
+        self.assertEqual((self.app.policy["limit"], self.app.policy["combos"]), (0, []))
+
+    def test_past_records_for_a_change(self):
+        now = time.time()
+        phone = ("PHONE", "010-****-0000", "masked")
+        self.app.store.add("kim", "chatgpt.com", "1.1.1.1", [phone, phone, ("EMAIL", "k***@x.com", "masked")], now=now - 86400)
+        self.app.store.add("lee", "claude.ai", "1.1.1.2", [phone, ("API_KEY", "sk-…", "blocked")], now=now - 2 * 86400)
+        self.app.store.add("kim", "chatgpt.com", "1.1.1.1", [phone], now=now - 40 * 86400)  # 기간 밖
+        self.app.store.add("", "chatgpt.com", "1.1.1.3", [("FILE", "2", "blocked")], now=now)
+        self.assertEqual(self.request("/api/impact")[0], 401)
+        self.login()
+        status, _, body = self.request("/api/impact")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["days"], 30)
+        self.assertEqual(data["kinds"]["PHONE"], {"sends": 2, "accounts": 2, "findings": 3})
+        self.assertEqual(data["kinds"]["EMAIL"], {"sends": 1, "accounts": 1, "findings": 1})
+        self.assertEqual(data["kinds"]["API_KEY"]["sends"], 1)
+        # 보고 하나에 든 개인정보의 수. 키와 파일은 세지 않는다.
+        self.assertEqual(data["sizes"], {"3": 1, "1": 1})
+        self.assertNotIn("0000", json.dumps(data["sizes"]) + json.dumps(list(data["kinds"])))
+        # 내역을 그보다 짧게 두면 남아 있는 날만큼만 센다.
+        self.app.settings["keep_days"] = 7
+        self.assertEqual(json.loads(self.request("/api/impact")[2])["days"], 7)
+
+    def test_past_records_without_accounts(self):
+        self.app.store.add("kim", "chatgpt.com", "1.1.1.1", [("PHONE", "x", "masked")] * 2, collect="stat")
+        self.app.store.add("lee", "chatgpt.com", "1.1.1.2", [("PHONE", "x", "masked")], collect="stat")
+        self.login()
+        data = json.loads(self.request("/api/impact")[2])
+        self.assertEqual(data["kinds"]["PHONE"], {"sends": 2, "accounts": 0, "findings": 3})
+
+    def test_the_policy_page_checks_in_the_browser(self):
+        self.assertEqual(self.request("/rules.js")[0], 401)
+        self.login()
+        status, headers, body = self.request("/rules.js")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
+        self.assertEqual(body, (server.extension_dir() / "rules.js").read_bytes())
+        page = self.request("/policy")[2].decode("utf-8")
+        self.assertRegex(page, r'<script nonce="[^"]+" src="/rules\.js"></script>')
+        # 시험해 보는 글을 서버로 보내는 길이 없다. 정책을 저장할 때 보내는 것은 화면에서 고른 값뿐이다.
+        self.assertNotIn("try-text", page.split("async function call")[1].split("</script>")[0].replace('closest("#try-text")', ""))
+        self.app.change_user("add", "viewer", "admin", role="viewer", password="viewer-pass-1")
+        self.login("viewer-pass-1", "viewer")
+        self.assertEqual(self.request("/rules.js")[0], 403)
+        self.assertEqual(self.request("/api/impact")[0], 403)
 
     def test_presets_fill_the_form(self):
         self.login()

@@ -32,11 +32,26 @@
   .book .pcs { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
   input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--main); }
   .error { min-height: 0; }
+  #limit { width: 90px; padding: 7px 10px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid #c3cddc; border-radius: 6px; }
+  .checks { display: grid; gap: 8px; margin: 12px 0 0; }
+  .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  td.past { color: var(--ink2); font-size: 13px; white-space: nowrap; }
+  #changes { margin: 0 0 6px; padding-left: 18px; }
+  #changes li { margin: 0 0 6px; }
+  #try-text { min-height: 120px; }
+  .verdict { margin: 12px 0 6px; padding: 9px 12px; border-radius: 6px; border: 1px solid #d5dce8; background: var(--field); }
+  .verdict.block { background: #fdecec; border-color: #f0bcbc; color: #8a1f1f; }
+  .verdict.warn { background: #fff7e6; border-color: #f0d9a8; color: #6b4a00; }
+  .verdict.mask { background: #eaf3ff; border-color: #bcd3f0; color: #1d4a85; }
+  #try-reasons { margin: 0 0 10px; padding-left: 18px; }
+  #try-out { margin: 0 0 12px; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; font: inherit; background: var(--field); border: 1px solid #d5dce8; border-radius: 6px; max-height: 240px; overflow: auto; }
+  h3 { margin: 18px 0 6px; font-size: 14px; }
+  #try th, #try td { white-space: nowrap; }
 </style>
 </head>
 <body class="inside">
 {{side}}
-<form class="wrap" id="form">
+<form class="wrap" id="form" novalidate>
   <p class="sub">직원 PC의 확장이 받아 가서 그대로 따릅니다. 직원은 바꿀 수 없습니다.</p>
   <section class="card">
     <h2><label for="preset">업종별 추천</label></h2>
@@ -53,7 +68,7 @@
       <dt>검사 안 함</dt><dd>찾지 않고 그대로 보냅니다.</dd>
     </dl>
     <div class="scroll"><table>
-      <thead><tr><th>종류</th><th>가리기</th><th>물어보기</th><th>막기</th><th>검사 안 함</th></tr></thead>
+      <thead><tr><th>종류</th><th>가리기</th><th>물어보기</th><th>막기</th><th>검사 안 함</th><th id="past-head">지난 30일</th></tr></thead>
       <tbody id="kinds"></tbody>
     </table></div>
   </section>
@@ -61,6 +76,15 @@
     <h2><label for="files">첨부 파일</label></h2>
     <p class="note">엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx), CSV와 텍스트 파일은 내용을 검사해, 찾은 것을 알려 주고 가려서 첨부할 수 있게 합니다. 위에서 "막기"로 정한 종류가 들어 있으면 첨부하지 못하고, "가리기"로 정한 종류가 들어 있으면 가려야 첨부할 수 있습니다. 파일 이름도 검사합니다. PDF, 그림, 구버전 파일(xls, doc, hwp)은 검사하지 못합니다. 그래서 "물어보기"는 첨부하기 전에 늘 직원에게 확인을 받고, "검사한 파일만"은 검사하지 못하는 파일을 막습니다. 첨부하거나 막은 사실과 파일 수를 보고하며, 파일의 이름과 내용은 보고하지 않습니다. "묻지 않음"이면 아무것도 보고하지 않습니다.</p>
     <select id="files"><option value="warn">물어보기</option><option value="strict">검사한 파일만</option><option value="block">막기</option><option value="allow">묻지 않음</option></select>
+  </section>
+  <section class="card">
+    <h2>명단을 통째로 보내는 것 막기</h2>
+    <p class="note">고객 명단이나 직원 목록처럼 개인정보가 많이 든 글과 파일을 막습니다. 걸리면 가리지 않고 막으며, 직원에게 이유를 알려 줍니다. 처음에는 모두 꺼져 있습니다.</p>
+    <div class="row"><label for="limit">한 번에 개인정보가</label><input type="number" id="limit" min="2" max="1000" step="1" inputmode="numeric" placeholder="안 씀"><span>건 이상이면 막기</span></div>
+    <p class="note" id="limit-note"></p>
+    <div class="checks" id="combos"></div>
+    <p class="note">이름과 다른 정보가 같은 줄(표에서는 같은 행)에 있을 때만 걸립니다. 이름은 "이름: 홍길동"이나 표의 이름 열처럼 가리개가 이름으로 찾은 것만 봅니다.</p>
+    <p class="caution" id="combo-note" hidden></p>
   </section>
   <section class="card">
     <h2><label for="words">금칙어</label></h2>
@@ -74,11 +98,31 @@
     <div id="books"></div>
     <div class="row"><button type="button" id="add-book">묶음 추가</button><span class="sub" id="books-note"></span></div>
   </section>
+  <section class="card">
+    <h2>저장하기 전에 확인하기</h2>
+    <h3>바꾼 것과 지난 기록</h3>
+    <ul id="changes"></ul>
+    <p class="note" id="past-note"></p>
+    <h3><label for="try-text">시험해 보기</label></h3>
+    <p class="note">예시 글을 넣으면 지금 이 화면에서 고른 정책(아직 저장하지 않은 것 포함)으로 어떻게 처리되는지 보여 줍니다. 글은 이 브라우저 안에서만 검사하고 서버로 보내지 않습니다. 사내 사전은 모든 묶음을 받는 PC를 기준으로 봅니다.</p>
+    <textarea id="try-text" spellcheck="false" autocomplete="off" placeholder="여기에 예시 글을 넣으세요."></textarea>
+    <div class="row"><button type="button" id="try-sample">예시 넣기</button><button type="button" id="try-clear">지우기</button></div>
+    <div id="try" hidden>
+      <p class="verdict" id="try-verdict"></p>
+      <ul id="try-reasons"></ul>
+      <pre id="try-out"></pre>
+      <div class="scroll"><table>
+        <thead><tr><th>종류</th><th>찾은 값(일부를 가림)</th><th>처리</th><th>나온 횟수</th></tr></thead>
+        <tbody id="try-found"></tbody>
+      </table></div>
+    </div>
+  </section>
   <div class="save">
     <button type="submit" class="primary">저장</button>
     <span id="message" role="status"></span>
   </div>
 </form>
+<script nonce="{{nonce}}" src="/rules.js"></script>
 <script nonce="{{nonce}}">
 "use strict";
 const NAMES = {{names}};
@@ -107,8 +151,14 @@ function render(data) {
       td.append(wrap);
       tr.append(td);
     }
+    tr.append(Object.assign(document.createElement("td"), { className: "past", id: "past-" + label }));
     return tr;
   }));
+  $("limit").value = data.limit || "";
+  $("limit-note").textContent = `"한 번"은 전송 한 번, 붙여넣기 한 번, 파일 하나입니다. 글과 파일은 따로 셉니다. "한 건"은 서로 다른 값 하나여서, 같은 전화번호가 여러 번 나와도 1건입니다. `
+    + `세는 종류는 ${data.personal.map((label) => NAMES[label]).join(", ")}입니다. "검사 안 함"으로 둔 종류는 세지 않습니다. ${data.minLimit}에서 ${data.maxLimit} 사이로 정하고, 쓰지 않으려면 비워 두세요.`;
+  $("combos").replaceChildren(...Object.entries(data.comboNames).map(([name, text]) => make("label", {},
+    make("input", { type: "checkbox", value: name, checked: data.combos.includes(name) }), `${text}가 같은 줄에 있으면 막기`)));
   $("files").value = data.files;
   $("words").value = data.words.join("\n");
   about = data;
@@ -118,7 +168,105 @@ function render(data) {
   $("books").replaceChildren(...data.books.map(book));
   $("books-note").textContent = data.accounts.length ? ""
     : "PC별 주소로 설치한 PC가 아직 없어, 받을 PC는 고를 수 없습니다.";
+  check();
 }
+
+// ── 저장하기 전에 확인하기 ───────────────────────────────────
+// 화면에서 고른 정책. 아직 저장하지 않은 것이다.
+function chosen() {
+  const actions = {};
+  for (const input of document.querySelectorAll("#kinds input:checked")) actions[input.name] = input.value;
+  const limit = $("limit").value.trim();
+  return {
+    actions, files: $("files").value, words: $("words").value.split("\n"), books: books(),
+    limit: limit === "" ? 0 : Number(limit),
+    combos: [...document.querySelectorAll("#combos input:checked")].map((input) => input.value),
+  };
+}
+
+let past = null; // 지난 기록. { days, kinds: { 종류: { sends, accounts } }, sizes: { 건수: 횟수 } }
+const times = (kind, sentence) => {
+  const seen = past && past.kinds[kind];
+  if (!seen) return "";
+  const accounts = seen.accounts ? `${seen.accounts.toLocaleString()}명` : "";
+  return `${seen.sends.toLocaleString()}회` + (!accounts ? "" : sentence ? `(${accounts})` : ` · ${accounts}`);
+};
+
+function check() {
+  if (!about.labels) return;
+  const now = chosen();
+  const items = [];
+  const line = (text, detail) => items.push(make("li", {}, make("b", {}, text), detail ? " " + detail : ""));
+  for (const label of about.labels) {
+    $("past-" + label).textContent = past ? times(label) || "-" : "";
+    const before = about.actions[label];
+    if (!now.actions[label] || before === now.actions[label]) continue;
+    line(`${NAMES[label]}: ${ACTIONS[before]} → ${ACTIONS[now.actions[label]]}.`, !past ? ""
+      : before === "allow" ? "검사하지 않던 종류여서 지난 기록이 없습니다."
+      : times(label) ? `지난 ${past.days}일에 ${NAMES[label]}${josa(NAMES[label])} 들어 있던 것은 ${times(label, true)}입니다.`
+      : `지난 ${past.days}일 기록에는 없습니다.`);
+  }
+  if (now.limit !== about.limit) {
+    const valid = Number.isInteger(now.limit) && now.limit >= about.minLimit && now.limit <= about.maxLimit;
+    if (!now.limit) line("한 번에 보내는 개인정보: 막지 않음.");
+    else if (!valid) line(`한 번에 보내는 개인정보: ${about.minLimit}에서 ${about.maxLimit} 사이의 숫자로 적으세요.`);
+    else {
+      const over = past ? Object.entries(past.sizes).reduce((sum, [n, events]) => sum + (Number(n) >= now.limit ? events : 0), 0) : 0;
+      line(`한 번에 개인정보가 ${now.limit}건 이상이면 막기.`, past
+        ? `지난 ${past.days}일에 개인정보가 ${now.limit}건 이상 들어 있던 것은 ${over.toLocaleString()}회입니다. 같은 값이 여러 번 나온 것도 따로 센 기록이어서, 실제로 걸리는 것은 이보다 적을 수 있습니다.` : "");
+    }
+  }
+  for (const [name, text] of Object.entries(about.comboNames || {})) {
+    const on = now.combos.includes(name);
+    if (on === about.combos.includes(name)) continue;
+    line(`${text}가 같은 줄에 있으면 막기: ${on ? "켬" : "끔"}.`, on ? "어느 줄에 있었는지는 받지 않아 지난 기록으로는 알 수 없습니다. 아래에서 예시 글로 시험해 보세요." : "");
+  }
+  if (now.files !== about.files) line("첨부 파일을 다루는 방법을 바꿨습니다.");
+  $("changes").replaceChildren(...(items.length ? items : [make("li", {}, "바꾼 것이 없습니다.")]));
+  $("past-note").textContent = !past ? ""
+    : `"지난 ${past.days}일" 칸은 그 종류가 들어 있던 전송·붙여넣기·첨부의 횟수${about.collect === "stat" ? "" : "와 계정 수"}입니다. `
+      + "지난 기록을 센 것이며, 앞으로 얼마나 걸릴지 예측한 것이 아닙니다. 기록에 값이나 글은 없습니다.";
+  $("past-head").textContent = past ? `지난 ${past.days}일` : "지난 기록";
+
+  // 이름을 검사하지 않으면 조합은 걸리지 않는다.
+  const off = (label) => now.actions[label] === "allow";
+  const dead = now.combos.filter((name) => off("NAME") || garigae.COMBOS[name].every(off));
+  $("combo-note").hidden = !dead.length;
+  $("combo-note").textContent = off("NAME") ? '이름이 "검사 안 함"이어서 켜 둔 조합은 걸리지 않습니다.'
+    : `${dead.map((name) => about.comboNames[name]).join(", ")}: 상대 종류가 모두 "검사 안 함"이어서 걸리지 않습니다.`;
+  test();
+}
+// 받침이 있으면 "이", 없으면 "가"
+const josa = (word) => ((word.charCodeAt(word.length - 1) - 0xac00) % 28 > 0 ? "이" : "가");
+
+const VERDICTS = {
+  pass: "그대로 보냅니다. 찾은 것이 없습니다.",
+  mask: "가려서 보냅니다. AI에는 아래 글이 갑니다.",
+  warn: '직원에게 물어봅니다. 직원이 "가리기"를 고르면 아래 글이 가고, "가리지 않기"를 고르면 물어본 종류는 그대로 갑니다.',
+  block: "막습니다. 보내지도 붙여넣지도 못하며, 직원에게 아래 이유를 알려 줍니다.",
+};
+function test() {
+  const text = $("try-text").value;
+  $("try").hidden = !text.trim();
+  if (!text.trim()) return;
+  const now = chosen();
+  const clean = (list) => list.map((word) => word.trim()).filter((word) => word.length >= 2);
+  const words = [...new Set([...clean(now.words), ...now.books.flatMap((b) => clean(b.words))])];
+  const got = garigae.decide(text, { actions: now.actions, words, limit: Number.isInteger(now.limit) ? now.limit : 0, combos: now.combos });
+  $("try-verdict").className = "verdict " + got.result;
+  $("try-verdict").textContent = VERDICTS[got.result];
+  $("try-reasons").replaceChildren(...got.reasons.map((reason) => make("li", {}, reason)));
+  $("try-out").hidden = got.result === "block" || got.result === "pass";
+  $("try-out").textContent = got.masked;
+  $("try-found").replaceChildren(...(got.findings.length ? got.findings.map((f) => make("tr", {},
+    make("td", {}, NAMES[f.label] || f.label), make("td", {}, f.value), make("td", {}, ACTIONS[f.action]), make("td", {}, String(f.times)))
+  ) : [make("tr", {}, make("td", { colSpan: 4 }, "찾은 것이 없습니다."))]));
+}
+$("try-sample").addEventListener("click", () => {
+  $("try-text").value = "이름\t전화번호\t계좌번호\n김철수\t010-1234-5678\t국민은행 123456-04-123456\n이영희\t010-2345-6789\t\n\n위 고객에게 보낼 안내 문자를 써 줘. 문의는 help@example.com";
+  test();
+});
+$("try-clear").addEventListener("click", () => { $("try-text").value = ""; test(); });
 
 let about = { presets: [], accounts: [], books: [], bigBook: 30 };
 let serial = 0;
@@ -199,17 +347,20 @@ async function call(body) {
 
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const actions = {};
-  for (const input of document.querySelectorAll("#kinds input:checked")) actions[input.name] = input.value;
   try {
-    await call({ actions, files: $("files").value, words: $("words").value.split("\n"), books: books() });
+    const now = chosen();
+    if (!Number.isInteger(now.limit)) throw new Error("한 번에 보낼 수 있는 개인정보의 수는 숫자로 적으세요.");
+    await call(now);
     say("저장했습니다. 직원 PC에는 보통 10분 안에 적용됩니다.");
   } catch (err) {
     say("저장하지 못했습니다. " + err.message, true);
   }
 });
-$("form").addEventListener("input", () => say(""));
+$("form").addEventListener("input", (e) => { if (!e.target.closest("#try-text")) say(""); check(); });
+$("fill").addEventListener("click", check);
+$("books").addEventListener("click", () => setTimeout(check));
 call().catch((err) => say("정책을 불러오지 못했습니다. " + err.message, true));
+fetch("/api/impact", { cache: "no-store" }).then((res) => (res.ok ? res.json() : null)).then((data) => { past = data; check(); }).catch(() => {});
 </script>
 </body>
 </html>
