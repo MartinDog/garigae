@@ -29,12 +29,46 @@ async function show() {
     $(key).value = settings[key];
     $(key).disabled = settings.managed.includes(key);
   }
+  await showLink(settings);
   $("sent-value").hidden = settings.collect !== "detail";
   $("sent-stat").hidden = settings.collect !== "stat";
   for (const mark of document.querySelectorAll("[data-locked]")) {
     mark.hidden = !settings.managed.includes(mark.dataset.locked);
   }
 }
+
+// 회사 서버와 연결되어 있는지. 보고가 오지 않을 때 직원과 관리자가 원인을 짐작할 수 있게 한다.
+async function showLink(settings) {
+  const from = garigaeSettings.policyUrl(settings.reportUrl);
+  $("link").hidden = $("check-row").hidden = !from;
+  if (!from) return;
+  const { link, outbox } = await chrome.storage.local.get(["link", "outbox"]);
+  const state = link && link.from === from ? link.state : "";
+  const waiting = Array.isArray(outbox) && outbox.length ? ` 보내지 못한 보고가 ${outbox.length}건 있습니다.` : "";
+  const at = state ? ` (${new Date(link.at).toLocaleString("ko-KR")} 확인)` : "";
+  $("link").className = state === "ok" || !state ? "note" : "locked";
+  const text = {
+    ok: "회사 서버와 연결되어 있습니다.",
+    network: "회사 서버에 연결하지 못했습니다. 서버 PC가 꺼져 있거나, 서버의 주소가 바뀌었거나, 방화벽이 막고 있을 수 있습니다."
+      + (from.startsWith("https") ? " 인증서를 등록했는지도 확인하세요." : "")
+      + " 그동안에도 마지막으로 받은 회사 정책대로 가리고, 보고는 모아 두었다가 다시 보냅니다.",
+    refused: "회사 서버가 이 PC의 연결을 받지 않습니다. 관리자가 연결을 끊었거나 보고 주소가 바뀌었습니다. 관리자에게 설치 주소를 받아 확장 프로그램을 다시 설치하세요.",
+    error: "회사 서버가 오류를 답했습니다. 관리자에게 알려 주세요.",
+  }[state];
+  $("link").textContent = text ? text + waiting + at : "회사 서버와 연결되는지 아직 확인하지 않았습니다." + waiting;
+}
+
+$("check").addEventListener("click", async () => {
+  $("check").disabled = true;
+  $("link").textContent = "확인하는 중입니다.";
+  try {
+    await chrome.runtime.sendMessage({ type: "check" });
+  } catch (e) {
+    // 확장이 다시 켜지는 중이다. 저장된 상태를 그대로 보여 준다.
+  }
+  $("check").disabled = false;
+  await showLink(await garigaeSettings.load());
+});
 
 $("form").addEventListener("submit", async (event) => {
   event.preventDefault();

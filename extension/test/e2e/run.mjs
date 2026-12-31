@@ -60,6 +60,7 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     const url = new URL(req.url, "http://x");
     if (url.pathname.endsWith("/key") && office.down) return req.socket.destroy();
+    if (url.pathname.endsWith("/key") && office.gone) return res.writeHead(404, { "Access-Control-Allow-Origin": "*" }).end();
     if (url.pathname === "/policy/key") {
       office.asked.push(Object.fromEntries(url.searchParams));
       res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
@@ -588,6 +589,19 @@ const tests = {
     assert.ok(!JSON.stringify(waiting).includes("1111-2222"), "모아 둔 보고에도 값 전체는 없다");
     assert.deepStrictEqual(Object.keys(waiting[0]).sort(), ["account", "findings", "id", "site", "time"]);
 
+    // 옵션 화면에서 왜 보고가 가지 않는지 알 수 있다.
+    const options = await context.newPage();
+    const link = async (press) => {
+      await options.goto(`chrome-extension://${new URL(worker.url()).host}/options.html`);
+      await options.waitForSelector("#link:not([hidden])");
+      if (press) {
+        await options.click("#check");
+        await options.waitForFunction(() => !document.getElementById("check").disabled && !document.getElementById("link").textContent.includes("확인하는 중"));
+      }
+      return options.locator("#link").innerText();
+    };
+    assert.match(await link(), /회사 서버에 연결하지 못했습니다.*보내지 못한 보고가 2건 있습니다/);
+
     // 서버가 받았다고 답하지 않으면(여기서는 500) 지우지 않고 다시 보낸다. 번호가 같아 서버는 한 번만 센다.
     Object.assign(office, { down: false, status: 500 });
     await ask(page);
@@ -601,6 +615,15 @@ const tests = {
     assert.strictEqual(got[0].id, tried, "다시 보낼 때 번호가 같다");
     assert.notStrictEqual(got[0].id, got[1].id);
     assert.strictEqual(await stored("outbox"), undefined);
+
+    assert.match(await link(true), /^회사 서버와 연결되어 있습니다\. \(/); // "연결 확인"은 기다리지 않고 바로 물어본다.
+    // 관리자가 이 PC의 연결을 끊으면 서버는 없는 주소라고 답한다.
+    office.gone = true;
+    assert.match(await link(true), /이 PC의 연결을 받지 않습니다.*다시 설치하세요/);
+    office.gone = false;
+    assert.match(await link(true), /연결되어 있습니다/);
+    await options.close();
+    await page.bringToFront();
 
     // 형식이 틀렸다는 답(400)을 받은 보고는 버린다. 다시 보내도 받지 않기 때문이다.
     office.status = 400;

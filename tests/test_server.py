@@ -602,6 +602,78 @@ class Setup(Http):
         self.assertEqual((self.app.host, self.app.keep_days), ("127.0.0.1", 7))
 
 
+class Address(Http):
+    """공유기가 서버 PC의 주소를 바꾸면 직원 PC의 확장이 보고하지 못한다. 알아채서 알린다."""
+
+    def setUp(self):
+        self.now = "192.168.0.10"
+        lan = mock.patch.object(server, "_lan_address", lambda: self.now)
+        lan.start()
+        self.addCleanup(lan.stop)
+        super().setUp()
+        self.app.settings["host"] = "0.0.0.0"
+        self.app.note_address()
+        self.login()
+
+    def alerts(self):
+        return [a["text"] for a in json.loads(self.request("/api/alerts")[2])["alerts"]]
+
+    def admin(self):
+        return json.loads(self.request("/api/admin")[2])
+
+    def test_the_address_given_to_the_extensions_is_remembered(self):
+        self.assertEqual(self.app.settings["address"], "192.168.0.10")
+        self.assertEqual(self.admin()["address"], {"saved": "192.168.0.10", "now": "192.168.0.10"})
+        self.assertFalse([a for a in self.alerts() if "주소" in a])
+        self.assertEqual(server.load_settings(self.directory)["address"], "192.168.0.10")
+
+    def test_a_changed_address_is_reported_until_it_is_dealt_with(self):
+        self.now = "192.168.0.23"
+        self.app.note_address()  # 다시 켜도 예전 주소를 잊지 않는다.
+        self.assertEqual(self.admin()["address"], {"saved": "192.168.0.10", "now": "192.168.0.23"})
+        self.assertIn("이 PC의 주소가 바뀌었습니다(192.168.0.10 → 192.168.0.23). 직원 PC의 확장 프로그램이 보고하지 못합니다.",
+                      self.alerts())
+        # 공유기에서 예전 주소로 되돌리면 알림이 사라진다.
+        self.now = "192.168.0.10"
+        self.assertFalse([a for a in self.alerts() if "주소" in a])
+        # 새 주소를 쓰기로 하면 그것을 기억하고 기록에 남긴다.
+        self.now = "192.168.0.23"
+        status, _, body = self.request("/api/address", json_body={})
+        self.assertEqual((status, json.loads(body)["address"]), (200, {"saved": "192.168.0.23", "now": "192.168.0.23"}))
+        self.assertFalse([a for a in self.alerts() if "주소" in a])
+        self.assertEqual([row[4] for row in self.store.audit({"event": "address"})], ["192.168.0.10 → 192.168.0.23"])
+
+    def test_no_alarm_while_the_network_is_down_or_for_this_pc_only(self):
+        self.now = "이-PC의-주소"
+        self.assertEqual(self.admin()["address"], {"saved": "192.168.0.10", "now": None})
+        self.assertFalse([a for a in self.alerts() if "주소" in a])
+        self.app.settings["host"] = "127.0.0.1"
+        self.app.note_address()
+        self.assertIsNone(self.admin()["address"])
+        self.assertNotIn("address", self.app.settings)
+
+    def test_viewers_cannot_accept_a_new_address(self):
+        self.app.change_user("add", "viewer", "admin", role="viewer", password="viewer-pass-1")
+        self.login("viewer-pass-1", "viewer")
+        self.now = "192.168.0.23"
+        self.assertEqual(self.request("/api/address", json_body={})[0], 403)
+        self.assertEqual(self.app.settings["address"], "192.168.0.10")
+        self.assertFalse([a for a in self.alerts() if "주소" in a])  # 열람자에게는 알리지 않는다.
+
+    def test_an_expiring_certificate_is_announced(self):
+        self.app.own_cert = self.directory / "tls.crt"
+        day = lambda n: (server.date.today() + server.timedelta(days=n)).strftime("%Y-%m-%d")  # noqa: E731
+        self.app.settings["https"] = {"until": day(200), "names": []}
+        self.assertFalse([a for a in self.alerts() if "인증서" in a])
+        self.app.settings["https"]["until"] = day(12)
+        self.assertIn("HTTPS 인증서가 12일 뒤에 만료됩니다. 미리 새로 만드세요.", self.alerts())
+        self.app.settings["https"]["until"] = day(-1)
+        self.assertIn("HTTPS 인증서가 만료되었습니다. 직원 PC의 보고가 도착하지 않습니다.", self.alerts())
+        self.assertEqual(self.app.cert_days, -1)
+        self.app.settings["https"] = "broken"
+        self.assertIsNone(self.app.cert_days)
+
+
 class Collect(Http):
     """보고에서 무엇을 남길지. 집계형(stat), 기본형(basic), 상세형(detail)."""
 
@@ -1428,6 +1500,32 @@ class Keeping(unittest.TestCase):
         self.assertTrue(store.audit_ok())
         aside = next(self.path.glob("before-restore-*"))  # 되돌리기 전의 것도 남아 있다
         self.assertTrue((aside / "reports.db").exists())
+
+    def test_moving_the_server_to_another_pc(self):
+        """백업 파일 하나로 다른 PC에 옮긴다. 주소만 같게 해 주면 직원 PC는 손대지 않아도 된다."""
+        with mock.patch.object(server, "_lan_address", lambda: "192.168.0.10"):
+            store, app = self.open(host="0.0.0.0", join_key="j", collect="basic")
+            app.note_address()
+            key = store.enroll("kim")
+            store.add("kim", "chatgpt.com", "ip", [("PHONE", "", "masked")], collect="basic")
+            file = Path(app.backup("admin")["file"])
+            store.close()
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        with mock.patch("builtins.print") as said:
+            self.assertEqual(backup.main(["--data", other.name, "--restore", str(file)]), 0)
+        self.assertIn("192.168.0.10", " ".join(str(call) for call in said.call_args_list))
+        moved = server.Store(Path(other.name) / "reports.db")
+        self.addCleanup(moved.close)
+        settings = server.load_settings(Path(other.name))
+        self.assertEqual((settings["report_key"], settings["join_key"], settings["collect"]), ("k", "j", "basic"))
+        self.assertEqual(moved.owner(key), "kim")  # PC마다 받은 보고 주소가 그대로 통한다.
+        self.assertEqual(len(moved.rows(0, {})), 1)
+        self.assertTrue(server.check_password(PASSWORD, settings["users"]["admin"]))
+        # 새 PC의 주소가 다르면 알려 준다.
+        with mock.patch.object(server, "_lan_address", lambda: "192.168.0.77"):
+            self.assertEqual(server.App(Path(other.name), settings, moved).address,
+                             {"saved": "192.168.0.10", "now": "192.168.0.77"})
 
     def test_restore_checks_first(self):
         store, app = self.open()

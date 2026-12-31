@@ -99,8 +99,10 @@ EVENTS = {
     "start": "서버 시작", "stop": "서버 종료",
     "device_add": "확장 설치 키 발급", "device_revoke": "확장 연결 끊기",
     "join_key": "설치 주소 새로 만듦", "report_key": "공용 보고 주소 새로 만듦",
-    "collect": "수집 수준 변경",
+    "collect": "수집 수준 변경", "address": "서버 주소 변경 확인",
 }
+# 인증서가 만료되기 며칠 전부터 알릴지.
+CERT_WARN_DAYS = 30
 # 확장의 보고에서 무엇을 남길지. 뒤로 갈수록 많이 남긴다.
 # stat: 날짜별 건수만(계정, 시각, IP, 값 없음). basic: 계정과 종류, 처리 결과. detail: 일부를 가린 값까지.
 COLLECT = {"stat": "집계형", "basic": "기본형", "detail": "상세형"}
@@ -986,6 +988,39 @@ class App:
         return f"{self.scheme}://{host}:{self.port}{path}"
 
     @property
+    def address(self) -> Optional[dict]:
+        """직원 PC의 확장에 들어 있는 이 PC의 주소(saved)와 지금의 주소(now). 다른 PC의 보고를 받지 않으면 None.
+
+        확장은 설치할 때의 주소로 보고한다. 공유기가 이 PC의 주소를 바꾸면 모든 PC의 연결이 끊긴다.
+        """
+        if self.host not in ANY_HOSTS:
+            return None
+        now, saved = _lan_address(), self.settings.get("address")
+        if "." not in now and ":" not in now:  # 네트워크가 끊겨 주소를 알 수 없다.
+            now = None
+        return {"saved": saved if isinstance(saved, str) else now, "now": now}
+
+    def note_address(self, replace: bool = False) -> None:
+        """지금의 주소를 직원 PC에 알려 준 주소로 적어 둔다. 이미 적어 둔 것은 replace일 때만 바꾼다."""
+        address = self.address
+        if not address:
+            if self.settings.pop("address", None) is not None:
+                save_settings(self.directory, self.settings)
+        elif address["now"] and (replace or not isinstance(self.settings.get("address"), str)):
+            self.settings["address"] = address["now"]
+            save_settings(self.directory, self.settings)
+
+    @property
+    def cert_days(self) -> Optional[int]:
+        """직접 만든 인증서가 만료되기까지 남은 날. 그런 인증서를 쓰지 않으면 None."""
+        saved = self.settings.get("https")
+        try:
+            until = datetime.strptime(saved["until"], "%Y-%m-%d").date() if self.own_cert else None
+        except (TypeError, KeyError, ValueError):
+            return None
+        return (until - date.today()).days if until else None
+
+    @property
     def report_url(self) -> str:
         return self.url("/report/" + self.settings["report_key"], external=True)
 
@@ -1109,6 +1144,7 @@ class App:
         level = collect or self.collect  # 사용자를 넣기 전의 값. 새 서버는 기본형이다.
         self.users[user] = dict(hash_password(password), role="admin")
         self.set_collect(level)
+        self.note_address()
         self.store.keep_days = self.keep_days
         self.store.purge()
         with self.lock:
@@ -1231,6 +1267,14 @@ class Handler(BaseHTTPRequestHandler):
                 alerts.append({"text": app.backup_error, "href": "/admin#system"})
             if app.scheme != "https" and app.host not in LOCAL_HOSTS:
                 alerts.append({"text": "통신이 암호화되지 않습니다. HTTPS를 켜세요.", "href": "/admin#system"})
+            address = app.address
+            if address and address["now"] and address["now"] != address["saved"]:
+                alerts.append({"text": f"이 PC의 주소가 바뀌었습니다({address['saved']} → {address['now']}). "
+                                       "직원 PC의 확장 프로그램이 보고하지 못합니다.", "href": "/admin#system"})
+            left = app.cert_days
+            if left is not None and left <= CERT_WARN_DAYS:
+                alerts.append({"text": "HTTPS 인증서가 만료되었습니다. 직원 PC의 보고가 도착하지 않습니다." if left < 0
+                               else f"HTTPS 인증서가 {left}일 뒤에 만료됩니다. 미리 새로 만드세요.", "href": "/admin#system"})
         return alerts
 
     def _token(self) -> str:
@@ -1505,7 +1549,8 @@ class Handler(BaseHTTPRequestHandler):
                 users=[{"name": name, "role": user.get("role")} for name, user in sorted(app.users.items())],
                 roles=ROLES, events=EVENTS, auditDays=app.audit_days, auditOk=app.store.audit_ok(),
                 keepDays=app.keep_days, keepDaysFixed=app.fixed_keep_days is not None,
-                backup=self._backups(), https=self._https(), collect=app.collect,
+                backup=self._backups(), https=dict(self._https(), days=app.cert_days), collect=app.collect,
+                address=app.address,
             )
         return data
 
@@ -1618,7 +1663,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._setup()
         if path == "/api/control":
             return self._control()
-        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/collect"):
+        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/collect", "/api/address"):
             return self._save(path)
         if path in ("/api/users", "/api/password"):
             return self._users(path)
@@ -1707,6 +1752,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._log("policy", policy_changes(before, app.policy))
             elif path == "/api/retention":
                 self._retention(data)
+                return self._json(200, self._admin())
+            elif path == "/api/address":
+                # 예전 주소로 되돌리지 않고 새 주소를 쓰기로 했다. 직원 PC는 확장을 다시 설치해야 한다.
+                address = app.address
+                if address and address["now"] and address["now"] != address["saved"]:
+                    app.note_address(replace=True)
+                    self._log("address", f"{address['saved']} → {address['now']}")
                 return self._json(200, self._admin())
             elif path == "/api/collect":
                 level, before = data.get("level"), app.collect
@@ -1938,6 +1990,7 @@ def main(argv: List[str]) -> int:
     cert, key, own_cert = certificate()
     app = App(directory, settings, store, port=args.port, host=args.host, keep_days=args.keep_days,
               scheme="https" if cert else "http", setup=args.setup, own_cert=own_cert)
+    app.note_address()  # 예전 버전에서 올렸으면 지금의 주소를 적어 둔다.
     try:
         server = _listen(app, cert, key)
     except OSError:

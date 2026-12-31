@@ -93,6 +93,16 @@
     <p class="result" id="collect-result" role="status"></p>
   </section>
 
+  <section class="card" data-view="system" id="address-card" hidden>
+    <h2>이 PC의 주소</h2>
+    <p class="note" id="address-note"></p>
+    <p class="note" id="address-help" hidden>직원 PC의 확장 프로그램에는 예전 주소가 들어 있어 지금은 보고와 정책이 오가지 않습니다. 그동안에도 직원 PC는 마지막으로 받은 정책대로 가리고, 보고는 30일까지 모아 둡니다.<br>
+      <b>되돌리는 방법 (권장):</b> 공유기의 설정에서 이 PC에 예전 주소를 고정해 주고(DHCP 고정 할당), 이 PC를 다시 켭니다. 직원 PC는 손대지 않아도 됩니다.<br>
+      <b>새 주소를 계속 쓰는 방법:</b> 아래 버튼을 누르고, 직원 PC마다 설치 주소에서 확장 프로그램을 다시 설치합니다. <span id="address-cert" hidden>암호화(HTTPS)를 쓰고 있으므로 먼저 이 PC에서 garigae https on을 다시 실행해 인증서를 새로 만들어야 합니다.</span></p>
+    <button type="button" id="address-accept" hidden>새 주소를 계속 쓰기</button>
+    <p class="result" id="address-result" role="status"></p>
+  </section>
+
   <section class="card" data-view="system">
     <h2>암호화 (HTTPS)</h2>
     <p class="note" id="https-note"></p>
@@ -210,6 +220,16 @@ function render() {
     ". 같은 디스크에만 두면 디스크가 고장 났을 때 함께 사라집니다. 서버 PC에서 garigae backup --to 명령으로 다른 디스크의 폴더를 정하세요.");
   if (b.error) say("retention-result", b.error, true);
 
+  const a = info.address;
+  $("address-card").hidden = !a;
+  if (a) {
+    const moved = Boolean(a.now && a.now !== a.saved);
+    $("address-note").classList.toggle("error", moved);
+    $("address-note").textContent = moved ? `주소가 바뀌었습니다: ${a.saved} → ${a.now}`
+      : `${a.saved || "(알 수 없음)"} — 직원 PC의 확장 프로그램이 이 주소로 보고합니다. 주소가 바뀌면 연결이 모두 끊기니, 공유기의 설정에서 이 PC의 주소를 고정해 두세요.`;
+    $("address-help").hidden = $("address-accept").hidden = !moved;
+    $("address-cert").hidden = !(info.https.sha1 && !(info.https.names || []).includes(a.now));
+  }
   const h = info.https;
   $("https").hidden = !h.sha1;
   $("https-note").classList.toggle("error", !h.on);
@@ -217,6 +237,11 @@ function render() {
     ? "꺼져 있습니다. 같은 네트워크에서 비밀번호와 내역을 엿볼 수 있습니다. 서버 PC에서 garigae https on 명령을 실행하세요."
     : h.sha1 ? "켜져 있습니다. 직원 PC에서 인증서를 등록할 때, 화면에 나온 지문이 아래와 같은지 확인하세요."
       : "켜져 있습니다. 직접 준비한 인증서를 쓰고 있습니다.";
+  if (h.on && h.days != null && h.days <= 30) {
+    $("https-note").classList.add("error");
+    $("https-note").textContent = (h.days < 0 ? "인증서가 만료되어 직원 PC의 보고가 도착하지 않습니다. " : `인증서가 ${h.days}일 뒤에 만료됩니다. `)
+      + "서버 PC에서 garigae https on을 다시 실행해 새로 만들고, 직원 PC마다 설치 주소를 열어 인증서를 다시 등록하세요. 확장 프로그램은 다시 설치하지 않아도 됩니다.";
+  }
   if (h.sha1) {
     $("https").tBodies[0].replaceChildren(...[["지문 (SHA-1)", h.sha1], ["지문 (SHA-256)", h.sha256],
       ["만료일", h.until || ""], ["쓸 수 있는 주소", (h.names || []).join(", ")]]
@@ -280,6 +305,10 @@ $("retention").addEventListener("submit", (e) => {
   if ((shorter(values.keepDays, info.keepDays) || shorter(values.auditDays, info.auditDays))
     && !confirm("보관 기간을 줄이면 기간이 지난 기록을 바로 지웁니다. 계속할까요?")) return;
   run("retention-result", () => call("/api/retention", values), "저장했습니다.");
+});
+$("address-accept").addEventListener("click", () => {
+  if (!confirm("직원 PC마다 확장 프로그램을 다시 설치해야 합니다. 새 주소를 계속 쓸까요?")) return;
+  run("address-result", () => call("/api/address", {}), "새 주소를 쓰기로 했습니다. 직원 PC마다 설치 주소에서 확장 프로그램을 다시 설치하세요.");
 });
 $("collect-form").addEventListener("submit", (e) => {
   e.preventDefault();

@@ -127,6 +127,11 @@ def main(argv: List[str]) -> int:
             store.close()
         print("백업으로 되돌렸습니다. 서버를 다시 실행하세요.")
         print(f"  되돌리기 전의 파일  {aside}")
+        address = server.load_settings(directory).get("address")
+        if isinstance(address, str):
+            # 직원 PC의 확장에는 백업한 PC의 주소가 들어 있다.
+            print(f"  다른 PC로 옮겼으면 공유기의 설정에서 이 PC의 주소를 {address}(으)로 고정하세요.")
+            print("  주소가 다르면 직원 PC의 확장 프로그램이 보고하지 못하고, 현황판의 종이 알려 줍니다.")
         return 0
 
     folder = str(args.to.expanduser().resolve()) if args.to else None

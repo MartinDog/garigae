@@ -33,6 +33,8 @@ const deployed = (async () => {
 // 서버는 이것으로 확장을 쓰는 계정을 세고, 정책이 반영됐는지와 확장을 새로 넣어야 하는지를 보여 준다.
 // 서버가 꺼져 있으면 마지막으로 받은 정책을 계속 쓴다.
 let checked = { from: "", at: 0 };
+// 옵션 화면에 보여 줄 연결 상태. ok(연결됨), network(연결하지 못함), refused(서버가 이 PC를 받지 않음), error(그 밖의 답)
+const note = (from, state) => chrome.storage.local.set({ link: { from, state, at: Date.now() } });
 async function refreshPolicy() {
   await deployed;
   const { account, reportUrl, policyVersion } = await garigaeSettings.load();
@@ -44,8 +46,15 @@ async function refreshPolicy() {
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT),
     });
-  const response = await ask(policyVersion);
-  if (!response.ok) return;
+  let response;
+  try {
+    response = await ask(policyVersion);
+  } catch (e) {
+    await note(from, "network");
+    throw e;
+  }
+  if (!response.ok) return note(from, response.status === 404 ? "refused" : "error");
+  await note(from, "ok");
   const { actions, files, words, version, collect } = await response.json();
   await chrome.storage.local.set({ policy: { from, actions, files, words, version, collect } });
   // 정책이 바뀌었으면 새 정책을 쓰기 시작했다고 알린다.
@@ -101,8 +110,10 @@ function flush() {
         });
         // 형식이 틀렸다는 답(400)을 받은 보고는 다시 보내도 받지 않는다.
         done = !policyVersion || response.ok || response.status === 400;
+        if (policyVersion && response.status === 404) await note(garigaeSettings.policyUrl(reportUrl), "refused");
       } catch (e) {
         // 서버가 꺼져 있다. 다음에 다시 보낸다.
+        if (policyVersion) await note(garigaeSettings.policyUrl(reportUrl), "network");
       }
       if (!done) break;
       queue = queue.slice(1);
@@ -118,9 +129,15 @@ chrome.runtime.onInstalled.addListener(() => refresh().then(send));
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.reportUrl || changes.account) refresh();
 });
-chrome.runtime.onMessage.addListener((message, sender) => {
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!message || sender.id !== chrome.runtime.id) return;
   if (message.type === "report") report(message).then(send, send);
   // 페이지를 열 때마다 온다. 보내지 못한 보고가 있으면 이때 다시 보낸다.
   if (message.type === "policy") refresh().then(send);
+  // 옵션 화면의 "연결 확인". 기다리지 않고 바로 서버에 물어본 뒤 끝났다고 알린다.
+  if (message.type === "check") {
+    checked = { from: "", at: 0 };
+    refresh().then(send).then(() => respond(true));
+    return true;
+  }
 });
