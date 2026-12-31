@@ -99,7 +99,11 @@ EVENTS = {
     "start": "서버 시작", "stop": "서버 종료",
     "device_add": "확장 설치 키 발급", "device_revoke": "확장 연결 끊기",
     "join_key": "설치 주소 새로 만듦", "report_key": "공용 보고 주소 새로 만듦",
+    "collect": "수집 수준 변경",
 }
+# 확장의 보고에서 무엇을 남길지. 뒤로 갈수록 많이 남긴다.
+# stat: 날짜별 건수만(계정, 시각, IP, 값 없음). basic: 계정과 종류, 처리 결과. detail: 일부를 가린 값까지.
+COLLECT = {"stat": "집계형", "basic": "기본형", "detail": "상세형"}
 # 접속 기록은 1년 이상, 권한을 바꾼 기록은 3년 이상 남겨야 한다. (개인정보의 안전성 확보조치 기준 제5조, 제8조)
 AUDIT_DAYS = 1095
 # 하루에 기억할 계정 수. 보고 주소를 아는 사람이 저장소를 채우지 못하게 한다.
@@ -455,13 +459,24 @@ class Store:
             )
 
     def add(self, account: str, site: str, ip: str, findings: List[Tuple[str, str, str]],
-            now: Optional[float] = None, event_id: Optional[str] = None) -> bool:
-        """보고를 저장한다. 이미 받은 번호의 보고면 저장하지 않고 False를 돌려준다."""
+            now: Optional[float] = None, event_id: Optional[str] = None, collect: str = "detail") -> bool:
+        """보고를 저장한다. 이미 받은 번호의 보고면 저장하지 않고 False를 돌려준다.
+
+        collect가 detail이 아니면 값을 남기지 않고, stat이면 계정과 IP, 시각도 남기지 않는다(날짜만).
+        stat에서는 보고한 계정이 접속했다고 적지도 않는다. 접속은 정책을 받아 갈 때 따로 적힌다.
+        """
         now = time.time() if now is None else now
         if now - self.purged > 86400:
             self.purge(now)
-        self.touch(account, now)
+        if collect != "stat":
+            self.touch(account, now)
         event = secrets.token_hex(8)
+        if collect != "detail":  # 파일은 값 자리에 개수가 들어 있다.
+            findings = [(category, value if category == FILE else "", result) for category, value, result in findings]
+        at = int(now)
+        if collect == "stat":
+            account = ip = ""
+            at = int(datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         with self.lock, self.db:
             if event_id and not self.db.execute(
                     "INSERT OR IGNORE INTO received VALUES (?, ?)", (event_id, int(now))).rowcount:
@@ -469,7 +484,7 @@ class Store:
             self.db.executemany(
                 "INSERT INTO finding (ts, event, account, site, ip, category, value, result) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(int(now), event, account, site, ip, *finding) for finding in findings],
+                [(at, event, account, site, ip, *finding) for finding in findings],
             )
             self.db.executemany(
                 "INSERT INTO stat VALUES (?, ?, ?, ?, 1) "
@@ -477,6 +492,16 @@ class Store:
                 [(self._day(now), category, site, result) for category, _, result in findings],
             )
         return True
+
+    def reduce(self, collect: str) -> None:
+        """수집 수준을 낮췄을 때, 이미 받아 둔 내역도 그 수준에 맞춘다. 되돌릴 수 없다."""
+        with self.lock, self.db:
+            if collect != "detail":
+                self.db.execute("UPDATE finding SET value = '' WHERE category != ?", (FILE,))
+            if collect == "stat":
+                self.db.execute(
+                    "UPDATE finding SET account = '', ip = '', "
+                    "ts = CAST(strftime('%s', date(ts, 'unixepoch', 'localtime'), 'utc') AS INTEGER)")
 
     def seen(self, account: str, since: int) -> bool:
         """그 계정의 보고가 since 뒤에 들어왔는지. 직원 PC의 설치 마법사가 연결을 확인할 때 쓴다."""
@@ -891,6 +916,22 @@ class App:
         return value if isinstance(value, int) and value >= 0 else 90
 
     @property
+    def collect(self) -> str:
+        """보고에서 무엇을 남길지. 이 설정이 생기기 전에 설치한 서버는 하던 대로 값까지 남긴다."""
+        value = self.settings.get("collect")
+        return value if value in COLLECT else ("detail" if self.configured else "basic")
+
+    def set_collect(self, level: str) -> bool:
+        """수집 수준을 바꾼다. 낮췄으면 받아 둔 내역도 맞추고 True를 돌려준다."""
+        order = list(COLLECT)
+        lowered = order.index(level) < order.index(self.collect)
+        self.settings["collect"] = level
+        save_settings(self.directory, self.settings)
+        if lowered:
+            self.store.reduce(level)
+        return lowered
+
+    @property
     def audit_days(self) -> int:
         value = self.settings.get("audit_days", AUDIT_DAYS)
         return value if isinstance(value, int) and (value == 0 or value >= 365) else AUDIT_DAYS
@@ -957,8 +998,13 @@ class App:
             return clean_policy({})  # 손으로 고치다 틀렸으면 안전하게 모두 가린다.
 
     @property
+    def sent_policy(self) -> dict:
+        """확장에 주는 정책. 수집 수준을 함께 알려, 남기지 않을 값은 확장이 보내지도 않게 한다."""
+        return dict(self.policy, collect=self.collect)
+
+    @property
     def policy_version(self) -> str:
-        return policy_version(self.policy)
+        return policy_version(self.sent_policy)
 
     def set_policy(self, policy: dict) -> None:
         self.settings["policy"] = policy
@@ -1046,7 +1092,8 @@ class App:
                 return None
             return session
 
-    def apply_setup(self, user: str, password: str, scope: str, keep_days: int, https: bool = False) -> bool:
+    def apply_setup(self, user: str, password: str, scope: str, keep_days: int, https: bool = False,
+                    collect: Optional[str] = None) -> bool:
         """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True.
 
         https면 인증서를 만들어 HTTPS를 켠다. 만들 도구가 없으면 ValueError를 내고 아무것도 바꾸지 않는다.
@@ -1057,10 +1104,11 @@ class App:
             self.scheme, self.own_cert = "https", self.directory / tls.CERT
             # 운영체제가 확인 창을 띄운다. 응답을 기다리게 하지 않는다.
             threading.Thread(target=self.trust, args=(self.own_cert,), daemon=True).start()
-        self.users[user] = dict(hash_password(password), role="admin")
         self.settings["host"] = "0.0.0.0" if scope == "lan" else "127.0.0.1"
         self.settings["keep_days"] = keep_days
-        save_settings(self.directory, self.settings)
+        level = collect or self.collect  # 사용자를 넣기 전의 값. 새 서버는 기본형이다.
+        self.users[user] = dict(hash_password(password), role="admin")
+        self.set_collect(level)
         self.store.keep_days = self.keep_days
         self.store.purge()
         with self.lock:
@@ -1299,7 +1347,7 @@ class Handler(BaseHTTPRequestHandler):
             # 이 PC만 쓰는 키를 내준다. 나중에 이 PC의 연결만 끊을 수 있다.
             try:
                 device = app.store.enroll(account)
-                body = extension_zip(f"{base}/report/{device}", account, dict(app.policy, version=app.policy_version))
+                body = extension_zip(f"{base}/report/{device}", account, dict(app.sent_policy, version=app.policy_version))
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             except OSError:
@@ -1348,6 +1396,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scopeFixed": app.fixed_host is not None,
                 "keepDays": app.keep_days,
                 "keepDaysFixed": app.fixed_keep_days is not None,
+                "collect": app.collect,
                 "minPassword": MIN_PASSWORD,
                 "https": app.scheme == "https",
                 "user": next((n for n, u in app.users.items() if u.get("role") == "admin"), "admin"),
@@ -1364,7 +1413,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.store.contact(device, account, version if VERSION.match(version) else "",
                                   applied if POLICY_VERSION.match(applied) else "")
             # 확장의 백그라운드가 읽을 수 있게 한다. 주소를 아는 사람만 읽는다.
-            return self._json(200, dict(app.policy, version=app.policy_version), {"Access-Control-Allow-Origin": "*"})
+            return self._json(200, dict(app.sent_policy, version=app.policy_version), {"Access-Control-Allow-Origin": "*"})
         if url.path.startswith("/join/"):
             return self._join(url.path[len("/join/"):], query)
         if url.path == "/login":
@@ -1403,13 +1452,15 @@ class Handler(BaseHTTPRequestHandler):
                 data = app.store.monthly(query.get("month", [""])[0])
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
-            return self._json(200, dict(data, keepDays=app.keep_days, company=app.company, admin=self._is_admin()))
+            return self._json(200, dict(data, keepDays=app.keep_days, company=app.company, admin=self._is_admin(),
+                                             collect=app.collect))
         days, filters, end = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters, end=end)
             data.update(self._devices())
             data["reportUrl"] = app.report_url
             data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"
+            data["collect"] = app.collect
             data["user"] = session["user"]
             data["admin"] = self._is_admin()
             if not data["admin"]:
@@ -1454,7 +1505,7 @@ class Handler(BaseHTTPRequestHandler):
                 users=[{"name": name, "role": user.get("role")} for name, user in sorted(app.users.items())],
                 roles=ROLES, events=EVENTS, auditDays=app.audit_days, auditOk=app.store.audit_ok(),
                 keepDays=app.keep_days, keepDaysFixed=app.fixed_keep_days is not None,
-                backup=self._backups(), https=self._https(),
+                backup=self._backups(), https=self._https(), collect=app.collect,
             )
         return data
 
@@ -1567,7 +1618,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._setup()
         if path == "/api/control":
             return self._control()
-        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup"):
+        if path in ("/api/policy", "/api/company", "/api/retention", "/api/backup", "/api/collect"):
             return self._save(path)
         if path in ("/api/users", "/api/password"):
             return self._users(path)
@@ -1591,14 +1642,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, b"not found", headers=readable)
         device, account = sender
         # 같은 번호의 보고가 다시 와도 받았다고 답한다.
-        if app.store.add(account, site, self.client_address[0], findings, event_id=event) and device:
+        if app.store.add(account, site, self.client_address[0], findings, event_id=event,
+                         collect=app.collect) and device and app.collect != "stat":
             app.store.contact(device, account)
         return self._send(204, headers=readable)
 
     def _about(self) -> dict:
         app = self.app
         policy = app.policy
-        about = dict(policy, labels=LABELS, company=app.company, keepDays=app.keep_days,
+        about = dict(policy, labels=LABELS, company=app.company, keepDays=app.keep_days, collect=app.collect,
                      wordCount=len(policy["words"]), admin=self._is_admin(), backupKeep=app.backup_keep)
         if not about["admin"]:
             about["words"] = []  # 금칙어는 그 자체가 비밀일 수 있다.
@@ -1655,6 +1707,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._log("policy", policy_changes(before, app.policy))
             elif path == "/api/retention":
                 self._retention(data)
+                return self._json(200, self._admin())
+            elif path == "/api/collect":
+                level, before = data.get("level"), app.collect
+                if level not in COLLECT:
+                    raise ValueError("기록할 내용을 다시 고르세요.")
+                if level != before:
+                    lowered = app.set_collect(level)
+                    self._log("collect", f"{COLLECT[before]} → {COLLECT[level]}"
+                              + (", 받아 둔 내역에서도 지움" if lowered else ""))
                 return self._json(200, self._admin())
             elif path == "/api/backup":
                 result = app.backup(self._session()["user"], ip=self.client_address[0])
@@ -1741,17 +1802,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "보고를 받을 PC를 다시 고르세요."})
         if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 0 <= keep_days <= 3650:
             return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
+        collect = data.get("collect", app.collect)
+        if collect not in COLLECT:
+            return self._json(400, {"error": "기록할 내용을 다시 고르세요."})
 
         # 다른 PC의 보고를 받으면 따로 끄지 않는 한 암호화한다.
         https_error = ""
         try:
-            restart = app.apply_setup(user, password, scope, keep_days, https=data.get("https") is not False)
+            restart = app.apply_setup(user, password, scope, keep_days, https=data.get("https") is not False,
+                                      collect=collect)
         except ValueError as e:
             https_error = str(e)
-            restart = app.apply_setup(user, password, scope, keep_days)
+            restart = app.apply_setup(user, password, scope, keep_days, collect=collect)
         self._log("setup", f"관리자 {user}, " + ("사내의 다른 PC에서도 받기" if scope == "lan" else "이 PC에서만 받기")
                   + ", " + (f"내역 {app.keep_days}일 보관" if app.keep_days else "내역을 지우지 않음")
-                  + (", HTTPS" if app.scheme == "https" else ""), user=user)
+                  + (", HTTPS" if app.scheme == "https" else "") + ", 기록 " + COLLECT[app.collect], user=user)
         self._json(200, {"reportUrl": app.report_url, "joinUrl": app.join_url, "scope": scope,
                          "restart": restart, "https": app.scheme == "https", "httpsError": https_error,
                          "dashboardUrl": app.url("/")},

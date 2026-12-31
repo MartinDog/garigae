@@ -482,6 +482,20 @@ class Setup(Http):
             self.cookie = headers["Set-Cookie"].split(";")[0]
         return status, json.loads(raw)
 
+    def test_a_new_server_keeps_no_values_unless_asked(self):
+        token = self.app.setup_token
+        self.assertEqual(json.loads(self.request("/api/setup?token=" + token)[2])["collect"], "basic")
+        self.assertEqual(self.setup(collect="all")[0], 400)
+        self.assertEqual(self.setup()[0], 200)
+        self.assertEqual(self.app.settings["collect"], "basic")
+        self.report()
+        self.assertEqual(self.store._query("SELECT account, value FROM finding", []), [("kim", ""), ("kim", "")])
+        self.assertIn("기록 기본형", self.store.audit({"event": "setup"})[0][4])
+
+    def test_the_wizard_can_pick_another_level(self):
+        self.assertEqual(self.setup(collect="detail")[0], 200)
+        self.assertEqual(self.app.collect, "detail")
+
     def test_everything_leads_to_the_wizard_first(self):
         for path in ("/", "/login"):
             self.assertIn("garigae 설정 마법사", self.request(path)[2].decode("utf-8"))
@@ -588,6 +602,94 @@ class Setup(Http):
         self.assertEqual((self.app.host, self.app.keep_days), ("127.0.0.1", 7))
 
 
+class Collect(Http):
+    """보고에서 무엇을 남길지. 집계형(stat), 기본형(basic), 상세형(detail)."""
+
+    FILES = dict(REPORT, findings=REPORT["findings"] + [{"category": "FILE", "value": "파일 2개", "result": "masked"}])
+
+    def kept(self):
+        return self.store._query("SELECT account, ip, ts, category, value FROM finding ORDER BY id", [])
+
+    def level(self, level):
+        status, _, body = self.request("/api/collect", json_body={"level": level})
+        return status, json.loads(body)
+
+    def test_a_server_set_up_before_this_choice_keeps_values(self):
+        self.assertEqual(self.app.collect, "detail")
+        self.report()
+        self.assertEqual([row[4] for row in self.kept()], ["010-****-5678", "k***@example.com"])
+
+    def test_basic_keeps_who_and_what_but_no_value(self):
+        self.app.settings["collect"] = "basic"
+        before = time.time()
+        self.assertEqual(self.report(self.FILES), 204)
+        rows = self.kept()
+        self.assertEqual([(r[0], r[1], r[3], r[4]) for r in rows], [
+            ("kim", "127.0.0.1", "PHONE", ""), ("kim", "127.0.0.1", "EMAIL", ""),
+            ("kim", "127.0.0.1", "FILE", "파일 2개")])  # 파일의 값 자리에는 개수가 들어 있다.
+        self.assertGreaterEqual(rows[0][2], int(before))
+        self.login()
+        data = self.data()
+        self.assertEqual((data["collect"], data["totals"]["findings"]), ("basic", 2))
+        self.assertEqual([r["value"] for r in data["recent"] if r["category"] != "FILE"], ["", ""])
+
+    def test_stat_keeps_only_the_day_and_the_counts(self):
+        self.app.settings["collect"] = "stat"
+        day = server.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        self.assertEqual(self.report(self.FILES), 204)
+        self.assertEqual(self.kept(), [("", "", int(day.timestamp()), category, value) for category, value in (
+            ("PHONE", ""), ("EMAIL", ""), ("FILE", "파일 2개"))])
+        self.login()
+        data = self.data()
+        self.assertEqual((data["totals"]["findings"], data["today"], data["files"][0]["masked"]), (2, 2, 1))
+        self.assertEqual([c["name"] for c in data["categories"]], ["EMAIL", "PHONE"])
+        # 누가 보고했는지는 접속 기록으로도 남기지 않는다. 연결 상태는 정책을 받아 갈 때 적힌다.
+        self.assertEqual(self.store.devices(), [])
+        self.assertEqual(self.store._query("SELECT * FROM active", []), [])
+        self.request(self.base + "/policy/" + self.app.settings["report_key"] + "?account=kim&v=0.9.0")
+        self.assertEqual([(d["name"], d["version"]) for d in self.store.devices()], [("kim", "0.9.0")])
+
+    def test_stat_still_counts_a_report_once(self):
+        self.app.settings["collect"] = "stat"
+        body = dict(REPORT, id="abcdefgh12345678")
+        self.assertEqual((self.report(body), self.report(body)), (204, 204))
+        self.assertEqual(len(self.kept()), 2)
+
+    def test_lowering_the_level_also_clears_what_was_kept(self):
+        self.report(self.FILES)
+        self.login()
+        self.assertEqual(self.level("everything")[0], 400)
+        status, admin = self.level("basic")
+        self.assertEqual((status, admin["collect"], self.app.settings["collect"]), (200, "basic", "basic"))
+        self.assertEqual([(r[0], r[4]) for r in self.kept()], [("kim", ""), ("kim", ""), ("kim", "파일 2개")])
+        self.level("stat")
+        day = int(server.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        self.assertEqual([r[:3] for r in self.kept()], [("", "", day)] * 3)
+        # 다시 올려도 지운 것은 돌아오지 않고, 그 뒤의 보고부터 남는다.
+        self.level("detail")
+        self.report()
+        self.assertEqual([(r[0], r[4]) for r in self.kept()][-2:], [("kim", "010-****-5678"), ("kim", "k***@example.com")])
+        self.assertEqual([r[0] for r in self.kept()][:3], ["", "", ""])
+        log = [row[4] for row in self.store.audit({"event": "collect"})]
+        self.assertEqual(sorted(log), sorted([
+            "상세형 → 기본형, 받아 둔 내역에서도 지움", "기본형 → 집계형, 받아 둔 내역에서도 지움", "집계형 → 상세형"]))
+
+    def test_only_an_admin_changes_the_level(self):
+        self.assertEqual(self.level("stat")[0], 401)
+        self.app.change_user("add", "viewer", "admin", role="viewer", password="viewer-pass-1")
+        self.login("viewer-pass-1", "viewer")
+        self.assertEqual(self.level("stat")[0], 403)
+        self.assertEqual(self.app.collect, "detail")
+
+    def test_the_extension_is_told_the_level(self):
+        url = self.base + "/policy/" + self.app.settings["report_key"]
+        before = json.loads(self.request(url)[2])
+        self.app.set_collect("basic")
+        after = json.loads(self.request(url)[2])
+        self.assertEqual((before["collect"], after["collect"]), ("detail", "basic"))
+        self.assertNotEqual(before["version"], after["version"])  # 확장이 새로 받았는지 알 수 있다.
+
+
 class Join(Http):
     """직원 PC의 확장 설치 마법사."""
 
@@ -637,7 +739,7 @@ class Join(Http):
         self.assertNotIn(key, (self.app.settings["report_key"], self.app.settings["join_key"]))
         self.assertEqual(deploy["account"], "김철수")
         # 지금의 회사 정책이 들어 있어, 서버에서 처음 받기 전에도 그대로 가린다.
-        self.assertEqual(deploy["policy"], dict(self.app.policy, version=self.app.policy_version))
+        self.assertEqual(deploy["policy"], dict(self.app.policy, collect="detail", version=self.app.policy_version))
         self.assertEqual(sorted(deploy), ["account", "policy", "reportUrl"])
         # 내려받을 때마다 다른 키를 내준다. 키 자체는 저장하지 않는다.
         other = json.loads(self.unzip(self.join + "/extension.zip?account=kim").read("garigae-extension/deploy.json"))
@@ -845,7 +947,7 @@ class Policy(Http):
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         policy = json.loads(body)
         self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": [],
-                                  "version": self.app.policy_version})
+                                  "collect": "detail", "version": self.app.policy_version})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
     def test_admin_changes_it(self):

@@ -79,7 +79,7 @@
     <h2>4. 운영 방식</h2>
     <ul>
       <li>직원 PC의 브라우저 확장이 ChatGPT, Claude, Gemini, Copilot 웹 화면의 입력창을 검사하고, 위의 처리 방법대로 보내기 전에 처리합니다.</li>
-      <li>직원이 입력한 글의 원문과 민감정보의 전체 값은 관리 서버에 보내거나 저장하지 않습니다. 값은 <code>010-****-5678</code>처럼 일부만 남깁니다.</li>
+      <li>직원이 입력한 글의 원문과 민감정보의 전체 값은 관리 서버에 보내거나 저장하지 않습니다. <span id="v-collect"></span></li>
       <li id="keep"></li>
     </ul>
     <h2>5. 보호되지 않는 범위</h2>
@@ -153,6 +153,11 @@ function render(data) {
   if (document.activeElement !== $("company")) $("company").value = data.company;
   $("company").disabled = !data.admin;
   $("v-company").textContent = data.company || "(회사 이름을 위에 입력하세요)";
+  $("v-collect").textContent = {
+    detail: "값은 010-****-5678처럼 일부만 남깁니다.",
+    basic: "값은 남기지 않고, 누가 어떤 종류를 어떻게 처리했는지만 기록합니다.",
+    stat: "값과 직원 이름은 남기지 않고, 날짜별 건수만 기록합니다.",
+  }[data.collect] || "";
   $("v-range").textContent = `${korean(first)} ~ ${korean(last)}`;
   $("v-today").textContent = korean(today);
   $("v-accounts").textContent = fmt(data.accounts) + "개";

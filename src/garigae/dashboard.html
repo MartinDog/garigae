@@ -372,6 +372,11 @@ $("filters").addEventListener("submit", (e) => {
 function renderTiles() {
   const numbers = { findings: data.totals.findings, handled: data.totals.handled, accounts: data.totals.accounts, today: data.today };
   for (const [key, n] of Object.entries(numbers)) $("t-" + key).textContent = fmt(n);
+  // 집계형은 누구의 것인지 남기지 않는다.
+  const named = data.collect !== "stat";
+  $("t-accounts").closest(".tile").hidden = !named;
+  $("account").closest("label").hidden = !named;
+  $("by-account").hidden = !named;
   for (const key of ["findings", "handled"]) {
     const node = $("d-" + key);
     const before = data.before && data.before[key];
@@ -569,13 +574,24 @@ function renderRecords() {
   const list = data.recent;
   const empty = () => el("p", { className: "empty" }, NOTHING);
   const value = (r) => el("span", { title: r.value }, r.value);
-  $("recent").replaceChildren(list.length ? table([["일시"], ["계정"], ["유형"], ["값(일부)"], ["사이트"], ["상태"]],
-    list.slice(0, RECENT).map((r) => [r.time, label("account", r.account), label("category", r.category), value(r), label("site", r.site), status(r)])) : empty());
-  $("records").replaceChildren(list.length ? table([["일시"], ["계정"], ["유형"], ["값(일부)"], ["사이트"], ["상태"], ["보낸 PC의 주소"]],
-    list.map((r) => [r.time, label("account", r.account), label("category", r.category), value(r), label("site", r.site), status(r), r.ip])) : empty());
+  // 기록하지 않기로 한 것은 칸도 보여 주지 않는다. 집계형은 날짜만, 기본형은 값을 뺀다.
+  const named = data.collect !== "stat";
+  const columns = [
+    [named ? "일시" : "날짜", (r) => (named ? r.time : r.time.slice(0, 10)), true],
+    ["계정", (r) => label("account", r.account), named],
+    ["유형", (r) => label("category", r.category), true],
+    ["값(일부)", value, data.collect === "detail"],
+    ["사이트", (r) => label("site", r.site), true],
+    ["상태", status, true],
+    ["보낸 PC의 주소", (r) => r.ip, named, "full"],
+  ].filter((c) => c[2]);
+  const build = (cols, rows) => (rows.length ? table(cols.map((c) => [c[0]]), rows.map((r) => cols.map((c) => c[1](r)))) : empty());
+  $("recent").replaceChildren(build(columns.filter((c) => !c[3]), list.slice(0, RECENT)));
+  $("records").replaceChildren(build(columns, list));
   for (const span of document.querySelectorAll("td > span[title]")) span.parentElement.classList.add("cut");
-  $("records-note").textContent = data.rows > list.length // 첨부 파일도 들어 있다.
-    ? `${fmt(data.rows)}건 중 최근 ${fmt(list.length)}건입니다. 전체는 CSV로 내려받으세요.` : `${fmt(data.rows)}건`;
+  const kept = { stat: " 이름과 값은 기록하지 않고 날짜별 건수만 남깁니다.", basic: " 값은 기록하지 않습니다.", detail: "" }[data.collect] || "";
+  $("records-note").textContent = (data.rows > list.length // 첨부 파일도 들어 있다.
+    ? `${fmt(data.rows)}건 중 최근 ${fmt(list.length)}건입니다. 전체는 CSV로 내려받으세요.` : `${fmt(data.rows)}건`) + kept;
 }
 
 function renderFiles() {
@@ -584,7 +600,7 @@ function renderFiles() {
   const kinds = ["masked", "kept", "unread", "blocked"];
   $("files").replaceChildren(table([["계정"], ["가림", 1], ["원본", 1], ["검사 못 함", 1], ["막음", 1]],
     [["모두", ...kinds.map((k) => fmt(sum(k)))],
-      ...data.files.map((row) => [label("account", row.name), ...kinds.map((k) => fmt(row[k]))])]));
+      ...(data.collect === "stat" ? [] : data.files.map((row) => [label("account", row.name), ...kinds.map((k) => fmt(row[k]))]))]));
 }
 
 // ── 확장 프로그램 ───────────────────────────────────────

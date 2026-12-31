@@ -84,6 +84,8 @@
       reportUrl,
       // 지금 쓰는 서버 정책의 번호. 번호를 주는 서버는 보고를 받았는지도 답해 준다.
       policyVersion,
+      // 서버가 남기는 내용. detail이 아니면 일부를 가린 값도 보내지 않는다. 알려 주지 않는 서버는 값을 받는다.
+      collect: ["stat", "basic"].includes(server.collect) ? server.collect : "detail",
       // 관리자가 정해서 사용자가 바꿀 수 없는 항목
       managed: [...(ruled ? ["actions"] : []), ...(ruledFiles ? ["files"] : []), ...["account", "reportUrl"].filter((key) => key in fixed)],
     };

@@ -68,7 +68,14 @@
           <option value="0">지우지 않음</option>
         </select>
       </label>
-      <p class="note">나중에 garigae serve --setup으로 다시 정할 수 있습니다.</p>
+      <label class="field"><span>기록할 내용</span>
+        <select id="collect">
+          <option value="basic">계정, 종류, 처리 결과 (권장)</option>
+          <option value="detail">일부를 가린 값까지</option>
+          <option value="stat">이름 없이 건수만</option>
+        </select>
+      </label>
+      <p class="note">일부를 가린 값은 010-****-5678 같은 모양입니다. 입력한 글과 값 전체는 어느 것을 골라도 기록하지 않습니다. 보관 기간과 기록할 내용은 현황판의 시스템 관리에서 바꿀 수 있습니다.</p>
       <p class="error" id="error2" role="alert"></p>
     </div>
     <div class="buttons">
@@ -151,6 +158,7 @@ async function start() {
   }
   keep.value = String(info.keepDays);
   keep.disabled = info.keepDaysFixed;
+  $("collect").value = info.collect;
   show(0);
 }
 
@@ -184,6 +192,7 @@ $("step2").addEventListener("submit", async (e) => {
         scope: document.querySelector("input[name=scope]:checked").value,
         https: !$("https-row").hidden && $("https").checked,
         keepDays: Number($("keep").value),
+        collect: $("collect").value,
       }),
     });
     const result = await res.json();

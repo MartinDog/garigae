@@ -618,6 +618,21 @@ const tests = {
     await page.waitForTimeout(500);
     assert.deepStrictEqual(reports.map((r) => JSON.parse(r).findings.length), [100, 100, 50]);
 
+    // 서버가 값을 남기지 않기로 했으면 일부를 가린 값도 보내지 않는다. 대기열에도 두지 않는다.
+    office.policy = { actions: { PHONE: "mask" }, files: "warn", words: [], collect: "basic", version: "cccccccccccc" };
+    await ask(page);
+    office.down = true;
+    reports.length = 0;
+    await page.keyboard.type("010-9999-0000");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(600);
+    const held = (await stored("outbox")) || [];
+    assert.deepStrictEqual(held.map((r) => r.findings), [[{ category: "PHONE", value: "", result: "masked" }]], JSON.stringify(held));
+    office.down = false;
+    await ask(page);
+    assert.deepStrictEqual(reports.map((r) => JSON.parse(r).findings[0]), [{ category: "PHONE", value: "", result: "masked" }]);
+    assert.ok(!reports.join().includes("0000"));
+
     // 정책을 한 번도 받지 못했으면 설치 파일에 들어 있던 정책을 쓴다. 번호도 그것을 알린다.
     office.down = true;
     await configure({ deployed: { account: "lee", reportUrl: `${base}/report/key`, policy: { actions: { PHONE: "block" }, files: "warn", words: [], version: "bbbbbbbbbbbb" } } });

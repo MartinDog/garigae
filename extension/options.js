@@ -29,6 +29,8 @@ async function show() {
     $(key).value = settings[key];
     $(key).disabled = settings.managed.includes(key);
   }
+  $("sent-value").hidden = settings.collect !== "detail";
+  $("sent-stat").hidden = settings.collect !== "stat";
   for (const mark of document.querySelectorAll("[data-locked]")) {
     mark.hidden = !settings.managed.includes(mark.dataset.locked);
   }

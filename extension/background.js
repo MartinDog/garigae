@@ -46,8 +46,8 @@ async function refreshPolicy() {
     });
   const response = await ask(policyVersion);
   if (!response.ok) return;
-  const { actions, files, words, version } = await response.json();
-  await chrome.storage.local.set({ policy: { from, actions, files, words, version } });
+  const { actions, files, words, version, collect } = await response.json();
+  await chrome.storage.local.set({ policy: { from, actions, files, words, version, collect } });
   // 정책이 바뀌었으면 새 정책을 쓰기 시작했다고 알린다.
   if (typeof version === "string" && version !== policyVersion) await ask(version);
 }
@@ -66,8 +66,10 @@ async function queued() {
 function report({ site, findings }) {
   return inLine(async () => {
     await deployed;
-    const { account, reportUrl } = await garigaeSettings.load();
+    const { account, reportUrl, collect } = await garigaeSettings.load();
     if (!reportUrl || !Array.isArray(findings) || !findings.length) return;
+    // 서버가 값을 남기지 않기로 했으면 보내지도, 대기열에 두지도 않는다. 파일은 값 자리에 개수가 들어 있다.
+    if (collect !== "detail") findings = findings.map((f) => (f.category === "FILE" ? f : { ...f, value: "" }));
     const time = new Date().toISOString();
     const items = [];
     for (let i = 0; i < findings.length; i += CHUNK) {

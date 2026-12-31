@@ -80,6 +80,20 @@
   </section>
 
   <section class="card" data-view="system">
+    <h2>기록할 내용</h2>
+    <p class="note">확장 프로그램의 보고에서 무엇을 남길지 정합니다. 입력한 글과 값 전체는 어느 것을 골라도 기록하지 않습니다. PC별 연결 상태(이름, 마지막 접속, 버전)는 따로 남깁니다.</p>
+    <form class="line" id="collect-form">
+      <label>남길 내용 <select id="collect">
+        <option value="stat">집계형: 이름 없이 날짜별 건수만</option>
+        <option value="basic">기본형: 누가, 어떤 종류를, 어떻게 처리했는지</option>
+        <option value="detail">상세형: 기본형과 일부를 가린 값 (예: 010-****-5678)</option></select></label>
+      <button type="submit">저장</button>
+    </form>
+    <p class="note">덜 남기도록 바꾸면 이미 받아 둔 내역에서도 그만큼 지우며, 되돌릴 수 없습니다. 예전 백업 파일에는 남아 있습니다. 바꾼 뒤에는 고지·동의서를 다시 인쇄해 직원에게 알리세요. 집계형도 받은 날짜는 남으므로 완전한 익명은 아닙니다.</p>
+    <p class="result" id="collect-result" role="status"></p>
+  </section>
+
+  <section class="card" data-view="system">
     <h2>암호화 (HTTPS)</h2>
     <p class="note" id="https-note"></p>
     <table id="https" hidden><tbody></tbody></table>
@@ -184,6 +198,7 @@ function render() {
     return el("tr", {}, el("td", {}, user.name + (me ? " (나)" : "")), el("td", {}, role), el("td", {}, acts));
   }));
 
+  $("collect").value = info.collect;
   choose($("keep"), info.keepDays, info.keepDays + "일");
   $("keep").disabled = info.keepDaysFixed;
   choose($("audit-days"), info.auditDays, info.auditDays + "일");
@@ -265,6 +280,17 @@ $("retention").addEventListener("submit", (e) => {
   if ((shorter(values.keepDays, info.keepDays) || shorter(values.auditDays, info.auditDays))
     && !confirm("보관 기간을 줄이면 기간이 지난 기록을 바로 지웁니다. 계속할까요?")) return;
   run("retention-result", () => call("/api/retention", values), "저장했습니다.");
+});
+$("collect-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const order = ["stat", "basic", "detail"];
+  const level = $("collect").value;
+  if (order.indexOf(level) < order.indexOf(info.collect)
+    && !confirm("이미 받아 둔 내역에서도 지웁니다. 되돌릴 수 없습니다. 계속할까요?")) {
+    $("collect").value = info.collect;
+    return;
+  }
+  run("collect-result", () => call("/api/collect", { level }), "저장했습니다. 직원 PC에는 보통 10분 안에 적용됩니다.");
 });
 $("backup").addEventListener("click", () => run("retention-result", () => call("/api/backup", {}), "백업했습니다."));
 for (const id of ["days", "by-user", "by-event"]) $(id).addEventListener("change", () => loadAudit().catch(() => {}));
