@@ -1,0 +1,45 @@
+name: test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: "1"
+
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 탐지 규칙
+        run: node --test extension/test/rules.test.js
+      - name: 체험 페이지의 사본이 확장과 같은지
+        run: cmp extension/rules.js docs/try/rules.js && cmp extension/inspect.js docs/try/inspect.js
+      - name: 브라우저 시험 준비
+        working-directory: extension/test/e2e
+        run: |
+          npm ci
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: 브라우저 시험
+        working-directory: extension/test/e2e
+        run: npm test

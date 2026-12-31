@@ -21,6 +21,9 @@
   const approved = new Set(); // 물어봤을 때 "가리지 않기"를 고른 값. 이 탭에서만 기억한다.
 
   const actionOf = (f) => actions[f.label] || "mask";
+  const STRICT = { block: 0, mask: 1, warn: 2 };
+  // 겹쳐서 찾은 것은 엄하게 다루는 쪽을 남긴다.
+  const rank = (label) => STRICT[actions[label] || "mask"] ?? 1;
   const idOf = (f) => `${f.label}\u0000${f.key}`;
   const BLOCKED = (findings) => `회사 정책에 따라 보낼 수 없는 내용입니다. (${summary(findings)})`;
 
@@ -72,6 +75,7 @@
     const current = maskers.get(path);
     current.skip = Object.keys(actions).filter((label) => actions[label] === "allow");
     current.words = words;
+    current.rank = rank;
     return current;
   }
   setInterval(masker, 500); // 주소가 바뀐 때를 놓치지 않는다.
@@ -87,33 +91,61 @@
 
   // ── 입력창 읽기 ──────────────────────────────────────────────
 
-  function textNodes(el) {
-    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  // 입력창의 글 조각과, 조각마다 앞 조각과 다른 줄에 있는지를 돌려준다.
+  // 굵은 글씨나 링크 같은 서식은 한 줄의 값을 여러 조각으로 나눈다. 그런 조각은 이어 붙여야 값을 찾을 수 있다.
+  function pieces(el) {
+    const view = el.ownerDocument.defaultView;
+    const kinds = new Map();
+    const inline = (node) => {
+      if (!kinds.has(node)) kinds.set(node, /^(inline|contents)$/.test(view.getComputedStyle(node).display));
+      return kinds.get(node);
+    };
+    const lineOf = (node) => {
+      let parent = node.parentNode;
+      while (parent !== el && parent instanceof view.Element && inline(parent)) parent = parent.parentNode;
+      return parent;
+    };
+    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    return nodes;
+    const breaks = [];
+    let broken = false;
+    let line = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType !== Node.TEXT_NODE) {
+        if (node.nodeName === "BR" || !inline(node)) broken = true;
+        continue;
+      }
+      const here = lineOf(node);
+      breaks.push(nodes.length > 0 && (broken || here !== line));
+      nodes.push(node);
+      line = here;
+      broken = false;
+    }
+    return { nodes, breaks };
   }
 
   // 입력창의 글과, 글의 위치를 화면의 위치로 바꾸는 함수를 돌려준다.
   function read(el) {
     if (el.matches("textarea")) return { text: el.value, select: (a, b) => el.setSelectionRange(a, b) };
-    const nodes = textNodes(el);
+    const { nodes, breaks } = pieces(el);
     const starts = [];
     let text = "";
-    for (const node of nodes) {
-      if (starts.length) text += "\n";
+    nodes.forEach((node, i) => {
+      if (breaks[i]) text += "\n";
       starts.push(text.length);
       text += node.data;
-    }
-    const locate = (pos) => {
+    });
+    // 조각의 경계에서 끝나는 값은 뒤 조각의 맨 앞이 아니라 앞 조각의 맨 끝에서 끝낸다.
+    const locate = (pos, end) => {
       let i = starts.length - 1;
-      while (i > 0 && starts[i] > pos) i -= 1;
+      while (i > 0 && (starts[i] > pos || (end && starts[i] === pos))) i -= 1;
       return [nodes[i], Math.min(pos - starts[i], nodes[i].data.length)];
     };
     const select = (a, b) => {
       const range = el.ownerDocument.createRange();
       range.setStart(...locate(a));
-      range.setEnd(...locate(b));
+      range.setEnd(...locate(b, true));
       const selection = el.ownerDocument.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);

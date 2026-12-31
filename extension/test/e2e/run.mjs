@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const esbuild = require("esbuild");
+const { LABELS } = require("../../rules.js");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extension = path.resolve(here, "../..");
@@ -347,7 +348,7 @@ const tests = {
       const opened = new Promise((resolve) => cdp.once("Page.fileChooserOpened", resolve));
       await page.click("#file");
       const { backendNodeId } = await opened;
-      await cdp.send("DOM.setFileInputFiles", { files: names.map((n) => path.join(extension, "test/files", n)), backendNodeId });
+      await cdp.send("DOM.setFileInputFiles", { files: names.map((n) => path.resolve(extension, "test/files", n)), backendNodeId });
       await page.waitForTimeout(400);
     };
     const got = async () => {
@@ -373,10 +374,38 @@ const tests = {
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter"); // 첨부하지 않기
     assert.deepStrictEqual(await got(), []);
+    // 가리기로 정한 종류가 들어 있으면 그대로 첨부하는 단추가 없다. 마지막 단추는 첨부하지 않기다.
+    await attach("letter.docx");
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual(await got(), []);
+    // 물어보기로 정한 종류뿐이면 그대로 첨부할 수 있다.
+    await configure({ actions: Object.fromEntries(LABELS.map((label) => [label, "warn"])) });
+    await page.waitForTimeout(200);
     await attach("letter.docx");
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Enter"); // 그대로 첨부하기
     assert.deepStrictEqual(await got(), ["input:letter.docx"]);
+    await configure({ actions: {} });
+    await page.waitForTimeout(200);
+
+    // 파일 이름에 든 민감정보도 가린다. 내용을 읽지 못하는 파일도 이름은 가린다.
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "garigae-files-"));
+    const named = path.join(folder, "list_900101-1234568.txt");
+    const unread = path.join(folder, "deal_900101-1234568.pdf");
+    fs.writeFileSync(named, "내용에는 없음");
+    fs.writeFileSync(unread, Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1, 2]));
+    await attach(named, unread);
+    assert.deepStrictEqual(await got(), []);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter"); // 찾은 것만 가려서 첨부하기
+    const renamed = await got();
+    assert.ok(/^input:list_RRN_\d+\.txt,input:deal_RRN_\d+\.pdf$/.test(renamed.join()), renamed.join());
+    await configure({ actions: { RRN: "block" } });
+    await page.waitForTimeout(200);
+    await attach(named);
+    assert.ok(!(await asking()));
+    assert.deepStrictEqual(await got(), []);
 
     // 막기로 정한 종류가 들어 있으면 묻지 않고 막는다.
     await configure({ actions: { NAME: "block" } });
@@ -387,10 +416,31 @@ const tests = {
 
     const text = reports.join();
     const sent = reports.splice(0).flatMap((r) => JSON.parse(r).findings).filter((f) => f.category !== "PHONE" || f.value !== "010-****-8888");
-    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 1개", "blocked"]]
+    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 2개", "kept"], ["파일 1개", "blocked"], ["파일 1개", "blocked"]]
       .map(([value, result]) => ({ category: "FILE", value, result })), "파일에서 찾은 것은 보고하지 않는다");
-    assert.ok(!/members|letter|홍/.test(text));
+    assert.ok(!/members|letter|홍|list_|deal_|900101/.test(text));
     await configure({ actions: {}, account: "", reportUrl: "" });
+  },
+
+  async "굵은 글씨로 나뉜 값도 가려서 보낸다"(kind) {
+    if (!["plain", "prosemirror", "quill"].includes(kind)) return; // 서식을 넣을 수 있는 편집기만
+    const { page, state } = await open(kind);
+    await page.keyboard.type("번호 010-1234-");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.type("5678");
+    assert.ok(await page.evaluate(() => Boolean(document.querySelector("#editor b, #editor strong, .ql-editor strong"))), "굵은 글씨가 들어가야 한다");
+    await page.keyboard.press("Enter");
+    assert.deepStrictEqual(await afterSend(page, state), ["번호 <PHONE_1>"]);
+  },
+
+  async "금칙어가 다른 종류와 겹쳐도 막는다"(kind) {
+    await configure({ words: ["gaon"], actions: { WORD: "block", EMAIL: "warn" } });
+    const { page, state } = await open(kind);
+    await page.keyboard.type("문의 gaon@corp-mail.co.kr");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(400);
+    assert.ok(!(await page.evaluate(() => Boolean(document.getElementById("garigae-ask")))), "묻지 않고 막아야 한다");
+    assert.deepStrictEqual(await state(), { text: "문의 gaon@corp-mail.co.kr", sent: [] });
   },
 
   async "답변의 표시를 원래 값으로 복사한다"(kind) {

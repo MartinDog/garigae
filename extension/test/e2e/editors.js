@@ -2,7 +2,7 @@
 // 보낼 때는 화면이 아니라 편집기의 내부 상태를 읽는다. 화면만 가려지고 상태에 원문이 남는 실패를 잡기 위해서다.
 import { registerPlainText } from "@lexical/plain-text";
 import { $getRoot, COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND, createEditor } from "lexical";
-import { baseKeymap, chainCommands, exitCode } from "prosemirror-commands";
+import { baseKeymap, chainCommands, exitCode, toggleMark } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { schema } from "prosemirror-schema-basic";
 import { EditorState } from "prosemirror-state";
@@ -49,7 +49,7 @@ if (kind === "textarea") {
   const view = new EditorView(host, {
     state: EditorState.create({
       schema,
-      plugins: [keymap({ Enter: () => (send(), true), "Shift-Enter": newline }), keymap(baseKeymap)],
+      plugins: [keymap({ Enter: () => (send(), true), "Shift-Enter": newline, "Mod-b": toggleMark(schema.marks.strong) }), keymap(baseKeymap)],
     }),
   });
   getText = () => view.state.doc.textBetween(0, view.state.doc.content.size, "\n", "\n");

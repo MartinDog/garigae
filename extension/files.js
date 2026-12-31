@@ -38,21 +38,28 @@
     const checked = [];
     for (const file of files) {
       const content = await read(file);
-      checked.push({ file, content, found: content ? m.find(content.text) : [] });
+      // 파일 이름도 AI 서비스로 간다. named는 이름에서 찾은 것.
+      checked.push({ file, content, found: content ? m.find(content.text) : [], named: m.find(file.name) });
     }
-    const dirty = checked.filter((c) => c.found.length);
-    const banned = dirty.flatMap((c) => c.found).filter((f) => actionOf(f) === "block");
+    const dirty = checked.filter((c) => c.found.length || c.named.length);
+    const all = dirty.flatMap((c) => [...c.named, ...c.found]);
+    const banned = all.filter((f) => actionOf(f) === "block");
     if (banned.length) {
-      return refuse(files, `회사 정책에 따라 보낼 수 없는 내용이 파일에 들어 있습니다. (${summary(banned)})\n지운 뒤에 첨부하세요.`);
+      return refuse(files, `회사 정책에 따라 보낼 수 없는 내용이 파일이나 파일 이름에 들어 있습니다. (${summary(banned)})\n지운 뒤에 첨부하세요.`);
     }
+    // 글에서 묻지 않고 가리는 종류는 파일에서도 그대로 보낼 수 없다.
+    const forced = all.some((f) => actionOf(f) === "mask");
     const unread = checked.filter((c) => !c.content).map((c) => c.file.name);
     const clean = checked.filter((c) => c.content && !c.found.length).map((c) => c.file.name);
-    const converted = dirty.some((c) => !c.content.plain);
+    const converted = dirty.some((c) => c.found.length && !c.content.plain);
+    const where = (c) => [c.found.length ? summary(c.found) : "", c.named.length ? `파일 이름에 ${summary(c.named)}` : ""]
+      .filter(Boolean).join(", ");
     const choice = await ui.ask(
       dirty.length ? "파일에 민감정보가 들어 있습니다" : "이 파일을 AI에 보낼까요?",
       [
-        ...dirty.slice(0, 5).map((c) => `${c.file.name}: ${summary(c.found)}`),
+        ...dirty.slice(0, 5).map((c) => `${c.file.name}: ${where(c)}`),
         ...(dirty.length > 5 ? [`외 ${dirty.length - 5}개 파일에서도 찾았습니다.`] : []),
+        ...(forced ? ["가리기로 정한 종류가 들어 있어, 가려야 첨부할 수 있습니다."] : []),
         ...(clean.length ? [`${short(clean)}: 검사해서 찾은 것이 없습니다. 회사 기밀은 직접 확인하세요.`] : []),
         ...(unread.length ? [`${short(unread)}: 내용을 검사하지 못했습니다. 개인정보나 회사 기밀이 없는지 직접 확인하세요.`] : []),
         ...(checked.some((c) => c.content && c.content.pictures) ? ["문서 안에 든 그림은 검사하지 못했습니다."] : []),
@@ -60,16 +67,34 @@
         ...(reporting() ? ["첨부하면 그 사실과 파일 수를 회사에 보고합니다. 파일의 이름과 내용은 보고하지 않습니다."] : []),
       ],
       dirty.length
-        ? unread.length
-          ? [[null, "첨부하지 않기"], ["mask", "찾은 것만 가려서 첨부하기"], ["attach", "그대로 첨부하기"]]
-          : [["mask", "가려서 첨부하기"], [null, "첨부하지 않기"], ["attach", "그대로 첨부하기"]]
+        ? [
+          ...(unread.length
+            ? [[null, "첨부하지 않기"], ["mask", "찾은 것만 가려서 첨부하기"]]
+            : [["mask", "가려서 첨부하기"], [null, "첨부하지 않기"]]),
+          ...(forced ? [] : [["attach", "그대로 첨부하기"]]),
+        ]
         : [[null, "첨부하지 않기"], ["attach", "확인했음, 첨부하기"]]
     );
     if (!choice) return null;
+    if (choice === "attach") {
+      report(files.length, "kept");
+      return files;
+    }
+    const masked = checked.map((c) => {
+      const text = c.found.length ? m.mask(c.content.text) : null;
+      const file = text === null ? c.file : write(c.file, c.content, text);
+      // 이름의 꺾쇠는 뺀다. 윈도우에서는 파일 이름에 쓸 수 없는 글자다.
+      const name = c.named.length ? m.mask(file.name).replace(/[<>]/g, "") : file.name;
+      return { text, name, file: name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }) };
+    });
+    // 가린 결과를 다시 검사한다. 남은 것이 있으면 첨부하지 않는다.
+    if (masked.some((c) => m.find(c.name).length || (c.text !== null && m.find(c.text).length))) {
+      ui.toast("garigae: 파일의 민감정보를 모두 가리지 못해 첨부하지 않았습니다.\n직접 지운 뒤에 첨부하세요.", true);
+      return null;
+    }
     report(files.length, "kept");
-    if (choice === "attach") return files;
-    ui.toast(`garigae: 파일에서 민감정보 ${dirty.reduce((n, c) => n + c.found.length, 0)}개를 가려서 첨부했습니다.`);
-    return checked.map((c) => (c.found.length ? write(c.file, c.content, m.mask(c.content.text)) : c.file));
+    ui.toast(`garigae: 파일에서 민감정보 ${all.length}개를 가려서 첨부했습니다.`);
+    return masked.map((c) => c.file);
   }
 
   function bundle(files) {

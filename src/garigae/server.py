@@ -586,10 +586,23 @@ def load_settings(directory: Path) -> dict:
 def save_settings(directory: Path, data: dict) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "server.json"
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    # 다른 이름으로 다 쓴 뒤에 바꿔치기한다. 쓰는 중에 PC가 꺼져도 예전 설정이 남는다.
+    draft = directory / f"server.json.{os.getpid()}.{secrets.token_hex(4)}.tmp"
     # 처음부터 소유자만 읽을 수 있게 만든다.
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    fd = os.open(str(draft), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(draft, path)
+    except BaseException:
+        try:
+            draft.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _lock_path(directory: Path) -> Path:

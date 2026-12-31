@@ -111,6 +111,18 @@ test("보고용 값은 일부만 보인다", () => {
   assert.strictEqual(hint("AWS_KEY", TOKENS.AWS), "AKIA…EFGH");
 });
 
+test("겹치면 엄하게 다루는 종류를 남긴다", () => {
+  const text = "문의 gaon@corp-mail.co.kr";
+  const m = new Masker([], ["gaon"]);
+  assert.deepStrictEqual(m.find(text).map((f) => f.label), ["EMAIL"]);
+  // 금칙어는 막고 이메일은 물어보기로 정했으면, 이메일에 가려 금칙어가 사라지면 안 된다.
+  m.rank = (label) => ({ WORD: 0, EMAIL: 2 }[label] ?? 1);
+  assert.deepStrictEqual(m.find(text).map((f) => [f.label, f.value]), [["WORD", "gaon"]]);
+  // 같은 정도로 다루면 원래 순서대로 고른다.
+  m.rank = () => 1;
+  assert.deepStrictEqual(m.find(text).map((f) => f.label), ["EMAIL"]);
+});
+
 test("큰 입력도 빠르게 처리한다", () => {
   const start = Date.now();
   for (const chunk of ["a", "1", "eyJ", "a.", "a@", "a://", "0 1", "-----BEGIN ", "계좌", "국민 1-", "12-", "사업자", "이름,", "홍길동 ", "이름,주소\n홍길동,서울시 강남구\n", "서울 강남구 ", "가", "가구 ", "담당자: "]) {

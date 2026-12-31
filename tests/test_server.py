@@ -252,6 +252,17 @@ class Settings(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual((Path(d) / "server.json").stat().st_mode & 0o777, 0o600)
 
+    def test_failed_save_keeps_the_old_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            first = server.load_settings(Path(d))
+            server.save_settings(Path(d), first)
+            with self.assertRaises(TypeError):
+                server.save_settings(Path(d), {"report_key": object()})
+            with mock.patch("os.replace", side_effect=OSError("disk")), self.assertRaises(OSError):
+                server.save_settings(Path(d), {"report_key": "x" * 32})
+            self.assertEqual(server.load_settings(Path(d)), first)
+            self.assertEqual(os.listdir(d), ["server.json"])  # 쓰다 만 파일을 남기지 않는다
+
     def test_command_line_values_win(self):
         with tempfile.TemporaryDirectory() as d:
             store = server.Store(Path(d) / "reports.db")

@@ -294,7 +294,9 @@
   }
 
   // 민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다. known은 앞에서 이미 이름으로 찾은 말.
-  function find(text, skip = [], words = [], known = []) {
+  // rank는 종류마다 얼마나 엄하게 다루는지(작을수록 엄함)를 돌려준다. 겹치면 엄한 쪽을 남긴다.
+  // 금칙어를 막기로 정했는데 그 말이 든 이메일만 남으면, 이메일을 그대로 보낼 때 금칙어도 함께 나간다.
+  function find(text, skip = [], words = [], known = [], rank = () => 0) {
     const found = [];
     for (const rule of RULES) {
       if (skip.includes(rule.label)) continue;
@@ -335,12 +337,13 @@
         found.push({ label: "WORD", start, end, value, key: value.toLowerCase() });
       }
     }
-    found.sort((a, b) => a.start - b.start || PRIORITY[a.label] - PRIORITY[b.label]);
+    const order = (a, b) => rank(a.label) - rank(b.label) || PRIORITY[a.label] - PRIORITY[b.label];
+    found.sort((a, b) => a.start - b.start || order(a, b));
     const result = [];
     for (const f of found) {
       const last = result[result.length - 1];
       if (!last || f.start >= last.end) result.push(f);
-      else if (PRIORITY[f.label] < PRIORITY[last.label]) result[result.length - 1] = f;
+      else if (order(f, last) < 0) result[result.length - 1] = f;
     }
     return result;
   }
@@ -353,6 +356,7 @@
       this.names = new Map();
       this.originals = new Map(); // 표시(EMAIL_1) → 처음 본 원래 값
       this.reserved = new Set();
+      this.rank = undefined; // 겹칠 때 남길 쪽을 정하는 함수. find의 rank.
     }
 
     // 입력에 이미 있는 <EMAIL_1> 같은 표시와 번호가 겹치지 않게 한다.
@@ -374,7 +378,7 @@
 
     find(text) {
       const known = [...this.originals].filter(([name]) => name.startsWith("NAME_")).map(([, value]) => value);
-      return find(text, this.skip, this.words, known);
+      return find(text, this.skip, this.words, known, this.rank);
     }
 
     // wants를 주면 그 조건에 맞는 것만 가린다.
