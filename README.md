@@ -130,7 +130,7 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 
 | 단계 | 하는 일 |
 |---|---|
-| 1. 비밀번호 | 현황판에 로그인할 관리자 비밀번호를 정합니다. |
+| 1. 관리자 | 현황판에 로그인할 관리자의 아이디와 비밀번호를 정합니다. |
 | 2. 받을 범위 | 이 PC의 보고만 받을지, 사내 다른 PC의 보고도 받을지 고릅니다. 내역을 보관할 기간도 정합니다. |
 | 3. 확장 연결 | 직원 PC에서 열 주소를 보여 주고, 첫 보고가 들어오는지 확인합니다. |
 
@@ -160,7 +160,7 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 |---|---|
 | 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 처리 결과(가림, 그대로 둠, 막음), 보낸 PC의 IP 주소, 받은 시각, 계정별로 확장이 접속한 날짜 |
 | 저장하지 않는 것 | 입력한 글 전체, 값 전체, AI의 답변, 관리자 비밀번호의 원문 |
-| 보관 기간 | 마법사에서 정함 (기본 90일) |
+| 보관 기간 | 내역은 기본 90일, 접속 기록과 이름이 없는 집계는 기본 3년. [관리](#관리)에서 바꿈 |
 | 저장 위치 | 설정 파일이 있는 폴더의 `reports.db`와 `server.json` (`--data`로 변경) |
 
 나머지 옵션은 `garigae serve --help`로 볼 수 있습니다.
@@ -176,7 +176,50 @@ curl -fsSL https://raw.githubusercontent.com/MartinDog/garigae/main/install/serv
 | 막기 | 지우기 전에는 보내거나 붙여넣지 못합니다. |
 | 검사 안 함 | 찾지 않고 그대로 보냅니다. |
 
+**첨부 파일**과 그림의 내용은 검사하지 못합니다. 그래서 붙이기 전에 직원에게 확인을 받거나(기본), 아예 붙이지 못하게 막습니다. 파일을 붙인 사실은 서버에 보고하지 않습니다.
+
 CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [설정](#설정)에서 정합니다.
+
+### 관리
+
+현황판의 **관리**에서 사용자, 보관 기간, 백업, 접속 기록을 다룹니다.
+
+![관리 화면](docs/admin.png)
+
+| | 내용 |
+|---|---|
+| 사용자 | 관리자는 모든 것을 하고, 열람자는 현황판, 월간 보고서, 고지·동의서만 봅니다. |
+| 접속 기록 | 로그인, 내역 조회와 내려받기, 정책과 권한 변경을 누가 언제 어느 IP에서 했는지 남깁니다. 중간의 기록을 고치거나 지우면 화면에 알립니다. CSV로 내려받을 수 있습니다. |
+| 보관 기간 | 내역과 접속 기록의 기간을 따로 정합니다. |
+| 백업 | 하루에 한 번 `backups` 폴더에 남기고, 최근 7개를 둡니다. |
+
+예전 버전에서 올렸으면 아이디 `admin`과 쓰던 비밀번호로 로그인합니다.
+
+```console
+$ garigae backup                      # 지금 백업
+$ garigae backup --to D:\garigae백업    # 앞으로 다른 디스크에 백업
+$ garigae backup --restore 파일.zip     # 되돌리기 (서버를 끄고 실행)
+```
+
+백업 파일은 암호화하지 않습니다. 내역이 그대로 들어 있으니 아무나 열 수 없는 곳에 두세요.
+
+### HTTPS 켜기
+
+서버 PC에서 한 번 실행합니다.
+
+```console
+$ garigae https on       # 인증서를 만들고 HTTPS로 다시 시작
+$ garigae https status   # 지문과 끝나는 날 보기
+$ garigae https off
+```
+
+그다음 직원 PC마다 현황판의 설치 주소를 열면 인증서를 등록하는 화면이 먼저 나옵니다. **화면에 나온 지문이 관리 화면의 지문과 같은지 확인하고** 등록하세요. 이미 넣은 확장은 인증서만 등록하면 그대로 쓸 수 있지만, 등록하기 전까지는 보고가 도착하지 않습니다.
+
+서버 PC의 IP 주소가 바뀌거나 인증서가 끝나면(약 2년 3개월) `garigae https on`을 다시 실행하고 직원 PC에도 다시 등록해야 합니다. 공유기에서 서버 PC의 IP 주소를 고정해 두세요.
+
+### ISMS-P 대응
+
+어느 인증기준에 도움이 되고 회사가 직접 할 일은 무엇인지 [ISMS-P 대응표](docs/isms-p.md)에 정리했습니다. garigae를 설치했다고 인증을 받는 것은 아닙니다.
 
 ### 월간 보고서
 
@@ -193,7 +236,7 @@ CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [
 쓰기 전에 알아 둘 점:
 
 - **사내망에서만 쓰세요.** 인터넷에서 접속할 수 있게 열어 두지 마세요.
-- 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. `--cert`와 `--key`로 HTTPS를 켤 수 있지만, 직접 만든 인증서는 각 PC가 신뢰하도록 등록해야 확장이 보고를 보낼 수 있습니다.
+- 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. [HTTPS를 켜세요](#https-켜기). 인증 기관에서 받은 인증서가 있으면 `--cert`와 `--key`로 넣습니다.
 - 설정 마법사의 주소는 서버를 실행한 사람만 알 수 있고, 설정을 마치면 쓸 수 없게 됩니다.
 - 서버가 꺼져 있는 동안의 보고는 사라집니다. 확장은 다시 보내지 않습니다.
 - 보고 주소를 아는 사람은 가짜 보고를 보내고, 정책과 금칙어 목록을 볼 수 있습니다. 금칙어는 직원 PC에도 저장되니, 직원이 알면 안 되는 말은 넣지 마세요. 보고 주소로는 현황판을 볼 수 없습니다.
@@ -201,7 +244,7 @@ CLI와 Claude Code 플러그인은 이 정책을 받지 않습니다. PC마다 [
 - 적용 계정 수는 설치할 때 적은 이름을 센 것입니다. 한 사람이 PC 두 대에서 같은 이름을 쓰면 하나로 셉니다.
 - 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
 - 직원의 사용 내역을 모으는 기능입니다. 직원에게 알리고, 개인정보 보호 관련 법에 맞는지 확인한 뒤 쓰세요.
-- Linux에서 확인했습니다. Windows와 macOS의 설치 마법사와 자동 실행, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 실제 PC에서 확인하지 못했습니다. 문제가 있으면 이슈로 알려 주세요.
+- Linux에서 확인했습니다. Windows와 macOS의 설치 마법사와 자동 실행, 인증서 등록, 그리고 다른 PC에서 사내망 주소로 보내는 보고는 아직 실제 PC에서 확인하지 못했습니다. 문제가 있으면 이슈로 알려 주세요.
 
 ## 설정
 
@@ -295,7 +338,7 @@ A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [ex
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) and the outcome (masked, kept as is or blocked) for each finding — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, plus company forbidden words) in the dashboard and the extensions pick it up. It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. Install scripts for Windows and macOS (`install/`) set it up to start at login, and each employee PC gets the extension from a join page served by the server, with the report address and account name already inside. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) and the outcome (masked, kept as is or blocked) for each finding — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site. An admin sets the policy (mask, ask, block or allow per kind, ask about or block attachments, plus company forbidden words) in the dashboard and the extensions pick it up. There are admin and viewer accounts, a tamper-evident access log, daily backups, and one-command HTTPS (`garigae https on`). It also produces a printable one-page monthly report and a draft employee notice and consent form (Korean).
 
 It is rule-based and does not find names, addresses, bank account numbers without such context, or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 

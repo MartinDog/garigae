@@ -39,7 +39,7 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="garigae",
         description="붙여넣기 전에 로그와 코드의 키·개인정보를 가립니다.",
-        epilog="설정: garigae config --help  |  관리 서버: garigae serve --help  |  "
+        epilog="설정: garigae config --help  |  관리 서버: garigae serve, https, backup, autostart --help  |  "
         "종료 코드: 0 정상, 1 --check에서 발견, 2 오류",
     )
     p.add_argument("files", nargs="*", metavar="FILE", help="생략하면 표준 입력")
