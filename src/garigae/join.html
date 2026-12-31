@@ -16,9 +16,9 @@
     <span class="logo" aria-hidden="true"></span>
   </div>
 
-  <form id="step1" data-title="이름 입력" data-sub="이 PC를 쓰는 사람의 이름을 적고 확장을 내려받습니다.">
+  <form id="step1" data-title="이름 입력" data-sub="이 PC를 쓰는 사람의 이름을 적고 확장 프로그램을 내려받습니다.">
     <div class="page">
-      <p>AI 챗봇에 보내는 글에서 키와 개인정보를 가려 주는 브라우저 확장을 설치합니다. 찾은 종류와 일부만 보이는 값, 처리 결과, 파일을 첨부한 사실, 확장을 쓴 날짜만 관리자에게 알리고, 입력한 글은 보내지 않습니다.</p>
+      <p>AI 챗봇에 보내는 글에서 키와 개인정보를 가려 주는 브라우저 확장 프로그램을 설치합니다. 찾은 종류와 일부를 가린 값, 처리 결과, 파일을 첨부한 사실, 확장 프로그램을 쓴 날짜만 관리자에게 알리고, 입력한 글은 보내지 않습니다.</p>
       <label class="field"><span>이름</span>
         <input type="text" id="account" maxlength="40" autocomplete="name" required>
       </label>
@@ -29,7 +29,7 @@
     <div class="buttons"><button class="primary" type="submit">다음 &gt;</button></div>
   </form>
 
-  <section id="step2" hidden data-title="크롬에 넣기" data-sub="내려받은 확장을 크롬에 넣습니다.">
+  <section id="step2" hidden data-title="크롬에 설치하기" data-sub="내려받은 확장 프로그램을 크롬에 설치합니다.">
     <div class="page">
       <p><b>garigae-extension.zip</b>을 내려받았습니다. 이름과 보고 주소가 이미 들어 있어서 따로 설정할 것이 없습니다.</p>
       <ol>
@@ -49,14 +49,14 @@
     </div>
   </section>
 
-  <section id="step3" hidden data-title="확인" data-sub="확장이 동작하는지, 보고가 도착하는지 확인합니다.">
+  <section id="step3" hidden data-title="확인" data-sub="확장 프로그램이 동작하는지, 보고가 도착하는지 확인합니다.">
     <div class="page">
       <p>ChatGPT, Claude, Gemini, Copilot 중 하나를 새로 열고, 입력창에 가짜 전화번호 <b>010-1234-5678</b>을 입력해 보내 보세요.</p>
       <div class="status" id="status" role="status">
         <span id="status-text">보고를 기다리는 중입니다…</span>
         <div class="bar"><span></span></div>
       </div>
-      <p class="note" id="hint">번호가 &lt;PHONE_1&gt;로 바뀌면 확장이 동작하는 것입니다. 이미 열려 있던 챗봇 탭은 새로 고쳐야 합니다.</p>
+      <p class="note" id="hint">번호가 &lt;PHONE_1&gt;로 바뀌면 확장 프로그램이 동작하는 것입니다. 이미 열려 있던 챗봇 탭은 새로고침해야 합니다.</p>
     </div>
     <div class="buttons"><button type="button" id="back">&lt; 이전</button></div>
   </section>
@@ -80,7 +80,7 @@ function show(index) {
 }
 
 if (/Mac/i.test(navigator.userAgent)) {
-  $("unzip").textContent = "내려받은 파일을 두 번 누르면 풀립니다.";
+  $("unzip").textContent = "내려받은 파일을 더블클릭하면 풀립니다.";
 }
 if (/Edg\//.test(navigator.userAgent)) $("pages").textContent = "edge://extensions";
 

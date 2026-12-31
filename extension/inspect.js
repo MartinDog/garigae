@@ -1,19 +1,19 @@
 // 첨부 파일에서 글자를 꺼낸다. 모두 브라우저 안에서 하고, 밖으로 보내지 않는다.
-// 읽을 수 있는 것: 글자 파일(txt, csv, 코드 등), 엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx).
-// PDF, 그림, 옛 형식(xls, doc, hwp), 암호를 건 파일은 읽지 못하고 null을 돌려준다.
+// 읽을 수 있는 것: 텍스트 파일(txt, csv, 코드 등), 엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx).
+// PDF, 그림, 구버전 파일(xls, doc, hwp), 암호를 건 파일은 읽지 못하고 null을 돌려준다.
 (function (root) {
   "use strict";
   const MAX_FILE = 20 * 1024 * 1024;
   const MAX_TEXT = 5 * 1000 * 1000; // 이보다 길면 검사하는 동안 화면이 멈춘다.
   const MAX_UNZIPPED = 100 * 1024 * 1024; // 작은 압축 파일이 거대하게 풀리는 것을 막는다.
 
-  // ── 글자 파일 ────────────────────────────────────────────────
+  // ── 텍스트 파일 ────────────────────────────────────────────────
 
   function decode(bytes) {
     const [a, b] = bytes;
     if (a === 0xff && b === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
     if (a === 0xfe && b === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-    if (bytes.includes(0)) return null; // 글자 파일이 아니다.
+    if (bytes.includes(0)) return null; // 텍스트 파일이 아니다.
     // 글자로 되어 있지만 내용은 다르게 적혀 있는 파일(PDF, RTF, 메일). 그대로 검사하면 깨끗하다고 잘못 알게 된다.
     const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096));
     if (/^\s*(?:%PDF|%!PS|\{\\rtf)/.test(head) || /^(?:content-transfer-encoding|mime-version):/im.test(head)) return null;
@@ -180,7 +180,7 @@
     return { text: texts.join("\n\n"), table: false, pictures };
   }
 
-  // { text, table, plain, pictures } 또는 null. plain은 원래 글자 파일인지, pictures는 문서 안에 검사하지 못한 그림이 있는지.
+  // { text, table, plain, pictures } 또는 null. plain은 원래 텍스트 파일인지, pictures는 문서 안에 검사하지 못한 그림이 있는지.
   async function read(file) {
     if (file.size > MAX_FILE) return null;
     try {
@@ -193,7 +193,7 @@
     }
   }
 
-  // 가린 글로 새 파일을 만든다. 엑셀은 CSV로, 워드 같은 문서는 글자 파일로 바뀐다.
+  // 가린 글로 새 파일을 만든다. 엑셀은 CSV로, 워드 같은 문서는 텍스트 파일로 바뀐다.
   function write(file, { table, plain }, masked) {
     const base = file.name.replace(/\.[^.]*$/, "");
     const quote = (cell) => (/[",]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell);

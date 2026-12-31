@@ -1,10 +1,10 @@
 """관리 서버. 브라우저 확장이 보낸 가림 내역을 받아 저장하고 현황판으로 보여 준다.
 
 표준 라이브러리만 쓴다. 저장은 SQLite 파일 하나다.
-받는 것은 계정, 사이트, 종류, 일부만 보이는 값이다. 프롬프트 원문은 받지 않는다.
-처음 실행하면 브라우저의 설정 마법사에서 관리자 비밀번호와 받을 범위를 정한다.
+받는 것은 계정, 사이트, 종류, 일부를 가린 값이다. 프롬프트 원문은 받지 않는다.
+처음 실행하면 브라우저의 설정 마법사에서 관리자 비밀번호와 보고를 받을 PC를 정한다.
 직원 PC에는 /join/<보고 키> 화면에서 보고 주소와 계정이 들어 있는 확장을 내려받아 넣는다.
-확장은 /policy/<보고 키>에서 종류별로 할 일과 금칙어를 받아 간다.
+확장은 /policy/<보고 키>에서 종류별 처리 방법과 금칙어를 받아 간다.
 """
 
 import argparse
@@ -55,8 +55,8 @@ ACTIONS = ("mask", "warn", "block", "allow")
 # 첨부 파일을 다루는 방법. 물어보기는 읽을 수 있는 파일을 검사한 뒤에 묻는다.
 FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음"}
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
-# 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
-RESULT_NAMES = {"masked": "가림", "kept": "그대로 둠", "blocked": "막음"}
+# 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 가리지 않기를 고른 것이다.
+RESULT_NAMES = {"masked": "가림", "kept": "가리지 않음", "blocked": "막음"}
 # 파일을 첨부하거나 막은 보고의 종류. 찾은 민감정보가 아니므로 건수에 섞지 않고 따로 센다.
 FILE = "FILE"
 FILE_RESULTS = {"kept": "첨부", "blocked": "막음"}
@@ -1273,7 +1273,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/audit.csv":
             rows = store.audit(filters, since)
             self._log("audit_export", f"최근 {days}일, {len(rows)}건")
-            return self._csv("garigae-audit.csv", ["시각", "아이디", "IP", "한 일", "내용"],
+            return self._csv("garigae-audit.csv", ["시각", "아이디", "IP", "작업", "내용"],
                              [(t, user, ip, EVENTS.get(event, event), detail) for t, user, ip, event, detail in rows])
         return self._json(200, {"rows": [
             dict(zip(("time", "user", "ip", "event", "detail"), row)) for row in store.audit(filters, since, 300)]})
@@ -1486,7 +1486,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self._json(400, {"error": str(e)})
         if scope not in ("local", "lan"):
-            return self._json(400, {"error": "받을 범위가 올바르지 않습니다."})
+            return self._json(400, {"error": "보고를 받을 PC를 다시 고르세요."})
         if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 0 <= keep_days <= 3650:
             return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
 
@@ -1640,7 +1640,7 @@ def main(argv: List[str]) -> int:
                 server.server_close()
             if not app.restart:
                 break
-            # 마법사에서 받을 범위를 바꿨다. 새 주소로 다시 연다.
+            # 마법사에서 보고를 받을 PC를 바꿨다. 새 주소로 다시 연다.
             app.restart = False
             server = _listen(app, args.cert, args.key)
             _announce(app)

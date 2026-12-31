@@ -203,7 +203,7 @@
     <div class="view" id="view-extension" hidden>
       <section class="card" id="install">
         <h2>직원 PC에 확장 설치</h2>
-        <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 보고 주소와 이름이 들어간 확장을 내려받아 넣습니다.</p>
+        <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 보고 주소와 이름이 들어 있는 확장 프로그램을 내려받아 설치합니다.</p>
         <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
         <p class="note" id="report-note"></p>
       </section>
@@ -221,7 +221,7 @@
 
 // 보고 내용은 믿을 수 없는 값이다. 화면에는 textContent로만 넣는다.
 const NAMES = {{names}};
-const RESULTS = { masked: "가림", kept: "그대로 둠", blocked: "막음" };
+const RESULTS = { masked: "가림", kept: "가리지 않음", blocked: "막음" };
 const FILE_RESULTS = { kept: "첨부", blocked: "막음" };
 const BLANK = { account: "(계정 없음)", site: "(사이트 없음)", category: "(종류 없음)" };
 const KEYS = ["account", "category", "site"];
@@ -448,7 +448,7 @@ function drawDaily() {
     dots[i].setAttribute("visibility", "visible");
     const rect = root.getBoundingClientRect();
     showTip(rect.left + x(i), rect.top + y(d.count), longDay(d.day),
-      [["찾은 민감정보", fmt(d.count) + "건"], ["가림·막음", fmt(d.handled) + "건"], ["그대로 둠", fmt(d.count - d.handled) + "건"]]);
+      [["찾은 민감정보", fmt(d.count) + "건"], ["가림·막음", fmt(d.handled) + "건"], ["가리지 않음", fmt(d.count - d.handled) + "건"]]);
   }
   // 막대가 아니라 날짜를 겨냥하면 된다.
   const hit = svg("rect", { class: "hit", x: m.l, y: m.t, width: W - m.l - m.r, height: ph + m.b });
@@ -472,7 +472,7 @@ function drawDaily() {
 }
 
 function renderDailyTable() {
-  $("daily-table").replaceChildren(table([["날짜"], ["찾은 민감정보", 1], ["가림·막음", 1], ["그대로 둠", 1]],
+  $("daily-table").replaceChildren(table([["날짜"], ["찾은 민감정보", 1], ["가림·막음", 1], ["가리지 않음", 1]],
     data.daily.slice().reverse().map((d) => [longDay(d.day), fmt(d.count), fmt(d.handled), fmt(d.count - d.handled)])));
 }
 $("toggle").addEventListener("click", () => {
@@ -550,7 +550,7 @@ function renderRanked(id) {
 // ── 내역 ────────────────────────────────────────────────
 const badge = (kind, text) => el("span", { className: "badge " + kind }, text);
 const status = (r) => badge(r.result, (r.category === "FILE" ? FILE_RESULTS : RESULTS)[r.result] || r.result);
-const NOTHING = "이 기간에 받은 보고가 없습니다. 직원 PC에 확장을 설치했는지 왼쪽의 확장 프로그램에서 확인하세요.";
+const NOTHING = "이 기간에 받은 보고가 없습니다. 직원 PC에 확장 프로그램을 설치했는지 왼쪽의 확장 프로그램에서 확인하세요.";
 function renderRecords() {
   const list = data.recent;
   const empty = () => el("p", { className: "empty" }, NOTHING);
@@ -576,9 +576,9 @@ function renderFiles() {
 function renderExtension() {
   const isQuiet = (d) => d.days >= data.quietDays;
   const quiet = data.devices.filter(isQuiet).length;
-  $("devices-note").textContent = !data.devices.length ? "아직 접속한 확장이 없습니다."
+  $("devices-note").textContent = !data.devices.length ? "아직 접속한 확장 프로그램이 없습니다."
     : `최근 ${data.quietDays}일 안에 접속한 계정 ${fmt(data.devices.length - quiet)}개, 접속하지 않은 계정 ${fmt(quiet)}개입니다.`
-      + (quiet ? " 확인 필요로 나온 계정은 확장이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "");
+      + (quiet ? " 확인 필요로 나온 계정은 확장 프로그램이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "");
   $("devices").replaceChildren(...(data.devices.length ? [table([["계정"], ["마지막 접속"], ["지난 날", 1], ["상태"]],
     data.devices.map((d) => [d.name, d.last, fmt(d.days) + "일", isQuiet(d) ? badge("quiet", "확인 필요") : badge("ok", "연결됨")]))] : []));
   $("install").hidden = !data.admin;

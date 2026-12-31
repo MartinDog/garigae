@@ -627,7 +627,7 @@ class Policy(Http):
         month = datetime.now().strftime("%Y-%m")
         m = json.loads(self.request("/api/monthly?month=" + month)[2])
         self.assertEqual((m["accounts"], m["totals"]), (2, {"masked": 2, "kept": 1, "blocked": 1}))
-        self.assertIn("그대로 둠", self.request("/export.csv")[2].decode("utf-8-sig"))
+        self.assertIn("가리지 않음", self.request("/export.csv")[2].decode("utf-8-sig"))
 
     def test_rejects_bad_policy(self):
         self.login()
@@ -855,7 +855,7 @@ class Users(Http):
         rows = json.loads(self.request("/api/audit?event=policy")[2])["rows"]
         self.assertEqual([r["event"] for r in rows], ["policy"])
         text = self.request("/audit.csv?days=1")[2].decode("utf-8-sig")
-        self.assertEqual(text.splitlines()[0], "시각,아이디,IP,한 일,내용")
+        self.assertEqual(text.splitlines()[0], "시각,아이디,IP,작업,내용")
         for secret in ("가온", "my-secret-password", PASSWORD):
             self.assertNotIn(secret, text)
 

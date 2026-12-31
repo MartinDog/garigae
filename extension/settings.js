@@ -1,7 +1,7 @@
 // 설정을 읽는다. 사용자의 설정(chrome.storage.local)보다 관리자가 정한 값이 우선한다.
 // 관리자가 정한 값은 우선순위대로 셋이다.
 //   1. 브라우저 정책(chrome.storage.managed)
-//   2. 관리 서버에서 받은 정책(종류별로 할 일, 첨부 파일, 금칙어. background.js가 받아 policy에 넣어 둔다)
+//   2. 관리 서버에서 받은 정책(종류별 처리 방법, 첨부 파일, 금칙어. background.js가 받아 policy에 넣어 둔다)
 //   3. 관리 서버에서 내려받은 확장에 들어 있는 deploy.json(계정과 보고 주소. deployed에 넣어 둔다)
 (function (root) {
   "use strict";

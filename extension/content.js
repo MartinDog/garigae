@@ -18,7 +18,7 @@
   let reporting = false; // 보고 주소가 있는지
   let busy = false; // 가리는 중에는 전송을 막는다.
   let ours = false; // 우리가 만든 붙여넣기 이벤트는 다시 검사하지 않는다.
-  const approved = new Set(); // 물어봤을 때 "그대로 두기"를 고른 값. 이 탭에서만 기억한다.
+  const approved = new Set(); // 물어봤을 때 "가리지 않기"를 고른 값. 이 탭에서만 기억한다.
 
   const actionOf = (f) => actions[f.label] || "mask";
   const idOf = (f) => `${f.label}\u0000${f.key}`;
@@ -79,7 +79,7 @@
   // 예전에 가린 대화를 다시 열었을 때, 화면에 이미 있는 번호를 다른 값에 붙이지 않게 한다.
   const reservePage = () => document.body && masker().reserve(document.body.textContent);
 
-  // 처리해야 할 것. 사용자가 그대로 두기로 한 값은 뺀다.
+  // 처리해야 할 것. 사용자가 가리지 않기로 한 값은 뺀다.
   const pending = (text) =>
     masker().find(text).filter((f) => !(actionOf(f) === "warn" && approved.has(idOf(f))));
 
@@ -178,7 +178,7 @@
       .join(", ");
   }
 
-  // result: masked(가림), kept(직원이 그대로 두기를 고름), blocked(막음)
+  // result: masked(가림), kept(직원이 가리지 않기를 고름), blocked(막음)
   function report(findings, result) {
     if (!findings.length) return;
     send(findings.map((f) => ({ category: f.label, value: hint(f.label, f.value), result })));
@@ -228,7 +228,7 @@
         "민감정보가 들어 있습니다",
         [`${summary(warned)}: ${[...new Set(warned.map((f) => hint(f.label, f.value)))].slice(0, 5).join(", ")}`,
           "가리고 보내는 것을 권합니다. 고른 뒤에 다시 보내세요."],
-        [["mask", "가리기"], ["keep", "그대로 두기"], [null, "취소"]]
+        [["mask", "가리기"], ["keep", "가리지 않기"], [null, "취소"]]
       );
       if (choice === "mask") {
         await maskAll((f) => actionOf(f) === "warn");

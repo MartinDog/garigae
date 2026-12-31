@@ -65,7 +65,7 @@
     const content = await read(file);
     if ($("file").files[0] !== file) return;
     if (!content) {
-      $("file-result").textContent = "이 파일은 내용을 읽지 못했습니다. PDF, 그림, 옛 형식(xls, doc, hwp), 암호를 건 파일, 20MB가 넘는 파일은 검사할 수 없습니다.";
+      $("file-result").textContent = "이 파일은 내용을 읽지 못했습니다. PDF, 그림, 구버전 파일(xls, doc, hwp), 암호를 건 파일, 20MB가 넘는 파일은 검사할 수 없습니다.";
       return;
     }
     const masker = new Masker();

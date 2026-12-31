@@ -67,7 +67,7 @@ def _config(argv: List[str]) -> int:
     p.add_argument("--word", action="append", default=[], metavar="말",
                    help="금칙어를 더함. 프로젝트 이름, 거래처 이름처럼 나가면 안 되는 말")
     p.add_argument("--unword", action="append", default=[], metavar="말", help="금칙어를 뺌")
-    p.add_argument("--reset", action="store_true", help="모든 종류를 가림 (기본값). 금칙어는 그대로 둠")
+    p.add_argument("--reset", action="store_true", help="모든 종류를 가림 (기본값). 금칙어는 지우지 않음")
     args = p.parse_args(argv)
 
     saved = config.load()

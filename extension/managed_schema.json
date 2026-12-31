@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "actions": {
-      "title": "종류별로 할 일",
+      "title": "종류별 처리 방법",
       "description": "mask(가리기), warn(물어보기), block(막기), allow(검사 안 함) 중에서 고릅니다. 적지 않은 종류는 가립니다.",
       "type": "object",
       "properties": {
@@ -81,7 +81,7 @@
     },
     "reportUrl": {
       "title": "보고 주소",
-      "description": "찾은 내역(계정, 사이트, 종류, 일부만 보이는 값, 처리 결과, 첨부한 파일 수)을 POST로 받을 주소입니다. 비우면 보내지 않습니다.",
+      "description": "찾은 내역(계정, 사이트, 종류, 일부를 가린 값, 처리 결과, 첨부한 파일 수)을 POST로 받을 주소입니다. 비우면 보내지 않습니다.",
       "type": "string"
     }
   }

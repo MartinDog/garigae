@@ -21,12 +21,12 @@
   <body>
     <h1>garigae 설정</h1>
     <form id="form">
-      <h2>종류별로 할 일 <span class="locked" data-locked="actions" hidden>(관리자가 정함)</span></h2>
+      <h2>종류별 처리 방법 <span class="locked" data-locked="actions" hidden>(관리자가 정함)</span></h2>
       <p class="note">가리기: 표시로 바꿔서 보냅니다. 물어보기: 보낼 때 가릴지 묻습니다. 막기: 지우기 전에는 보내지 않습니다. 검사 안 함: 찾지 않고 그대로 보냅니다.</p>
       <div id="kinds"></div>
 
       <h2>첨부 파일 <span class="locked" data-locked="files" hidden>(관리자가 정함)</span></h2>
-      <p class="note">엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx), CSV와 글자 파일은 내용을 검사해 가려서 첨부할 수 있습니다. PDF, 그림, 옛 형식은 검사하지 못합니다. 그래서 첨부하기 전에 늘 묻습니다.</p>
+      <p class="note">엑셀(xlsx), 워드(docx), 파워포인트(pptx), 한글(hwpx), CSV와 텍스트 파일은 내용을 검사해 가려서 첨부할 수 있습니다. PDF, 그림, 구버전 파일은 검사하지 못합니다. 그래서 첨부하기 전에 늘 묻습니다.</p>
       <label class="kind">파일을 첨부할 때 <select id="files"></select></label>
 
       <h2>금칙어</h2>
@@ -41,7 +41,7 @@
       <label>보고 주소
         <input type="url" id="reportUrl" placeholder="비우면 보내지 않습니다" />
       </label>
-      <p class="note">찾을 때마다 계정, 사이트, 종류, 일부만 보이는 값(예: k***@example.com), 처리 결과(가림, 그대로 둠, 막음)를 이 주소로 보냅니다. 파일을 첨부하거나 첨부가 막혔을 때는 계정, 사이트, 파일 수를 보내고 이름과 내용은 보내지 않습니다. 회사 정책을 받아 올 때는 계정만 보냅니다. 입력한 글 전체와 값 전체는 보내지 않습니다.</p>
+      <p class="note">찾을 때마다 계정, 사이트, 종류, 일부를 가린 값(예: k***@example.com), 처리 결과(가림, 가리지 않음, 막음)를 이 주소로 보냅니다. 파일을 첨부하거나 첨부가 막혔을 때는 계정, 사이트, 파일 수를 보내고 이름과 내용은 보내지 않습니다. 회사 정책을 받아 올 때는 계정만 보냅니다. 입력한 글 전체와 값 전체는 보내지 않습니다.</p>
 
       <button type="submit">저장</button> <span id="saved" role="status"></span>
     </form>

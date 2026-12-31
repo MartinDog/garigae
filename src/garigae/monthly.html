@@ -49,16 +49,16 @@
     <tr>
       <td>적용 계정<strong id="v-accounts"></strong></td>
       <td>가림<strong id="v-masked"></strong></td>
-      <td>그대로 둠<strong id="v-kept"></strong></td>
+      <td>가리지 않음<strong id="v-kept"></strong></td>
       <td>막음<strong id="v-blocked"></strong></td>
     </tr>
   </table>
-  <p class="small">적용 계정은 이 기간에 브라우저 확장이 관리 서버에 접속한 계정의 수입니다. 가림은 표시로 바꾼 것, 그대로 둠은 확인 창에서 직원이 가리지 않기로 고른 것, 막음은 보내지 못하게 한 것입니다.</p>
+  <p class="small">적용 계정은 이 기간에 브라우저 확장이 관리 서버에 접속한 계정의 수입니다. 가림은 표시로 바꾼 것, 가리지 않음은 확인 창에서 직원이 가리지 않기로 고른 것, 막음은 보내지 못하게 한 것입니다.</p>
   <p class="small warn" id="partial" hidden></p>
 
   <h2>2. 종류별 처리 방법과 건수</h2>
   <table>
-    <thead><tr><th>종류</th><th>처리 방법</th><th class="num">가림</th><th class="num">그대로 둠</th><th class="num">막음</th><th class="num">합계</th></tr></thead>
+    <thead><tr><th>종류</th><th>처리 방법</th><th class="num">가림</th><th class="num">가리지 않음</th><th class="num">막음</th><th class="num">합계</th></tr></thead>
     <tbody id="kinds"></tbody>
     <tfoot id="total"></tfoot>
   </table>
@@ -80,7 +80,7 @@
       <li>직원이 입력한 글의 원문과 민감정보의 전체 값은 관리 서버에 보내거나 저장하지 않습니다. 값은 <code>010-****-5678</code>처럼 일부만 남깁니다.</li>
       <li id="keep"></li>
     </ul>
-    <h2>5. 범위 밖</h2>
+    <h2>5. 보호되지 않는 범위</h2>
     <ul>
       <li>확장을 설치하지 않은 브라우저, 데스크톱 앱, 휴대폰, 위에 적지 않은 AI 서비스</li>
       <li id="files"></li>
@@ -144,7 +144,7 @@ function render(data) {
   const end = iso(new Date(y, m, 0));
   const last = end < today ? end : today;
   $("files").textContent = ({
-    warn: "PDF, 이미지, 옛 형식의 첨부 파일 (엑셀·워드·파워포인트·한글·CSV는 검사하고, 첨부하기 전에 직원에게 확인을 받습니다)",
+    warn: "PDF, 이미지, 구버전 첨부 파일 (엑셀·워드·파워포인트·한글·CSV는 검사하고, 첨부하기 전에 직원에게 확인을 받습니다)",
     block: "파일의 내용 (첨부하지 못하게 막습니다)",
   }[data.files] || "첨부 파일과 이미지의 내용");
   if (document.activeElement !== $("company")) $("company").value = data.company;

@@ -92,11 +92,11 @@
       <label>기간 <select id="days"><option value="7">최근 7일</option><option value="30" selected>최근 30일</option>
         <option value="365">최근 1년</option><option value="3660">전체</option></select></label>
       <label>아이디 <select id="by-user"><option value="">전체</option></select></label>
-      <label>한 일 <select id="by-event"><option value="">전체</option></select></label>
+      <label>작업 <select id="by-event"><option value="">전체</option></select></label>
       <a class="button" id="audit-csv">CSV 내려받기</a>
     </div>
     <div class="scroll"><table id="audit">
-      <thead><tr><th>시각</th><th>아이디</th><th>IP</th><th>한 일</th><th>내용</th></tr></thead>
+      <thead><tr><th>시각</th><th>아이디</th><th>IP</th><th>작업</th><th>내용</th></tr></thead>
       <tbody></tbody>
     </table></div>
   </section>
@@ -204,7 +204,7 @@ function render() {
       : "켜져 있습니다. 직접 준비한 인증서를 쓰고 있습니다.";
   if (h.sha1) {
     $("https").tBodies[0].replaceChildren(...[["지문 (SHA-1)", h.sha1], ["지문 (SHA-256)", h.sha256],
-      ["끝나는 날", h.until || ""], ["쓸 수 있는 주소", (h.names || []).join(", ")]]
+      ["만료일", h.until || ""], ["쓸 수 있는 주소", (h.names || []).join(", ")]]
       .map(([k, v]) => el("tr", {}, el("th", {}, k), el("td", {}, el("code", {}, v)))));
   }
 

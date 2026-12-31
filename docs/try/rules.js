@@ -410,7 +410,7 @@
     }
   }
 
-  // 관리자에게 보고할 때 쓰는, 일부만 보이는 값. 원본 전체는 어디에도 보내지 않는다.
+  // 관리자에게 보고할 때 쓰는, 일부를 가린 값. 원본 전체는 어디에도 보내지 않는다.
   function hint(label, value) {
     const d = digits(value);
     switch (label) {

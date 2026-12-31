@@ -99,7 +99,7 @@ def _with_openssl(program: str, dns: List[str], ips: List[str]) -> Tuple[bytes, 
 
 
 def make(directory: Path, host: Optional[str] = None) -> dict:
-    """새 인증서와 개인키를 저장한다. 설정에 적어 둘 이름과 끝나는 날을 돌려준다."""
+    """새 인증서와 개인키를 저장한다. 설정에 적어 둘 이름과 만료일을 돌려준다."""
     dns, ips = names(host)
     try:
         cert, key = _with_cryptography(dns, ips)
@@ -154,7 +154,7 @@ def trust(path: Path, platform: str = sys.platform, run=subprocess.run) -> bool:
 def _show(directory: Path, saved: dict) -> None:
     about = dict(saved, **prints(directory / CERT))
     print(f"  주소         {', '.join(about['names'])}")
-    print(f"  끝나는 날    {about['until']}")
+    print(f"  만료일       {about['until']}")
     print(f"  지문 SHA-1   {about['sha1']}")
     print(f"  지문 SHA-256 {about['sha256']}")
 

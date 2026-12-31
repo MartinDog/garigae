@@ -41,20 +41,20 @@
     <div class="buttons"><button class="primary" type="submit">다음 &gt;</button></div>
   </form>
 
-  <form id="step2" hidden data-title="받을 범위" data-sub="어느 PC의 보고를 받을지, 내역을 얼마나 보관할지 정합니다.">
+  <form id="step2" hidden data-title="보고를 받을 PC" data-sub="어느 PC의 보고를 받을지, 내역을 얼마나 보관할지 정합니다.">
     <div class="page">
       <fieldset>
         <legend>보고를 받을 PC</legend>
         <label class="choice"><input type="radio" name="scope" value="lan">
           <b>사내의 다른 PC에서도 받기</b>
-          <span>직원 PC의 확장이 이 PC로 보고를 보냅니다. 같은 네트워크의 PC가 이 PC의 현황판 주소에 접속할 수 있게 됩니다.</span>
+          <span>직원 PC의 확장 프로그램이 이 PC로 보고를 보냅니다. 같은 네트워크의 PC가 이 PC의 현황판 주소에 접속할 수 있게 됩니다.</span>
         </label>
         <label class="choice"><input type="radio" name="scope" value="local">
           <b>이 PC에서만 받기</b>
           <span>혼자 먼저 써 볼 때 고릅니다. 다른 PC는 접속할 수 없습니다.</span>
         </label>
       </fieldset>
-      <p class="note" id="scope-fixed" hidden>받을 범위는 서버를 실행한 명령어(--host)에서 정해져 있어 여기서 바꿀 수 없습니다.</p>
+      <p class="note" id="scope-fixed" hidden>보고를 받을 PC는 서버를 실행한 명령어(--host)에서 정해져 있어 여기서 바꿀 수 없습니다.</p>
       <label class="field"><span>내역을 보관할 기간</span>
         <select id="keep">
           <option value="30">30일</option>
@@ -73,13 +73,13 @@
     </div>
   </form>
 
-  <section id="step3" hidden data-title="확장 연결" data-sub="직원 PC에 브라우저 확장을 넣고 보고가 오는지 확인합니다.">
+  <section id="step3" hidden data-title="확장 연결" data-sub="직원 PC에 브라우저 확장 프로그램을 설치하고 보고가 오는지 확인합니다.">
     <div class="page">
       <p>설정을 저장했습니다. <span id="where">각 직원 PC</span>의 크롬에서 아래 주소를 엽니다.</p>
       <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
       <ol>
         <li>주소를 열면 <b>확장 설치 마법사</b>가 나옵니다.</li>
-        <li>이름을 적고 확장을 내려받아 크롬에 넣습니다. 보고 주소는 이미 들어 있습니다.</li>
+        <li>이름을 적고 확장 프로그램을 내려받아 크롬에 설치합니다. 보고 주소는 이미 들어 있습니다.</li>
         <li>챗봇 입력창에 가짜 전화번호(예: 010-1234-5678)를 입력하고 보내 봅니다.</li>
       </ol>
       <div class="status" id="status" role="status">
@@ -175,7 +175,7 @@ $("step2").addEventListener("submit", async (e) => {
     const result = await res.json();
     if (!res.ok) throw new Error(result.error || "저장하지 못했습니다.");
     if (result.restart) {
-      // 받을 범위가 바뀌면 서버가 잠깐 닫혔다가 다시 열린다.
+      // 보고를 받을 PC가 바뀌면 서버가 잠깐 닫혔다가 다시 열린다.
       $("save").textContent = "서버를 다시 여는 중…";
       for (let i = 0; i < 40; i++) {
         await sleep(300);
