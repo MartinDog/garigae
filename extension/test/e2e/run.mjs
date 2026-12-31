@@ -237,7 +237,7 @@ const tests = {
     const { page, state } = await open(kind);
     const cdp = await context.newCDPSession(page);
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "garigae-file-")), "list.csv");
-    fs.writeFileSync(file, "kim,010-1234-5678");
+    fs.writeFileSync(file, "kim,hello");
     // 사람이 고른 것과 같은 이벤트가 나도록 브라우저의 파일 창을 통해 고른다.
     await cdp.send("Page.enable");
     await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
@@ -319,6 +319,66 @@ const tests = {
       assert.deepStrictEqual(await got(), [name], `${name}: 묻지 않음`);
     }
     assert.deepStrictEqual(sent(), [], "묻지 않으면 보고하지 않는다");
+  },
+
+  async "첨부 파일의 내용을 검사해 가려서 붙인다"(kind) {
+    reports.length = 0;
+    await configure({ account: "kim", reportUrl, files: "warn" });
+    const { page, state } = await open(kind);
+    await page.keyboard.type("010-9999-8888");
+    await page.keyboard.press("Enter"); // 이 대화에서 PHONE_1이 된다.
+    await state();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Page.enable");
+    await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
+    const attach = async (...names) => {
+      const opened = new Promise((resolve) => cdp.once("Page.fileChooserOpened", resolve));
+      await page.click("#file");
+      const { backendNodeId } = await opened;
+      await cdp.send("DOM.setFileInputFiles", { files: names.map((n) => path.join(extension, "test/files", n)), backendNodeId });
+      await page.waitForTimeout(400);
+    };
+    const got = async () => {
+      await page.waitForTimeout(250);
+      return page.evaluate(() => window.got.splice(0).map((g) => g.split(":").slice(0, 2).join(":")));
+    };
+    const asking = () => page.evaluate(() => Boolean(document.getElementById("garigae-ask")));
+    await page.evaluate(() => {
+      document.getElementById("file").addEventListener("change", async (e) => {
+        window.full = await e.target.files[0].text();
+      }, true);
+    });
+
+    await attach("members.xlsx", "make.py");
+    assert.deepStrictEqual(await got(), []);
+    await page.keyboard.press("Enter"); // 첫 단추: 가려서 붙이기
+    assert.deepStrictEqual(await got(), ["input:members.csv", "input:make.py"]);
+    const full = await page.evaluate(() => window.full);
+    assert.ok(full.includes("<NAME_1>,<PHONE_2>,<ADDRESS_1>"), full);
+    assert.ok(!full.includes("1234-5678"));
+
+    await attach("letter.docx");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter"); // 붙이지 않기
+    assert.deepStrictEqual(await got(), []);
+    await attach("letter.docx");
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter"); // 그대로 붙이기
+    assert.deepStrictEqual(await got(), ["input:letter.docx"]);
+
+    // 막기로 정한 종류가 들어 있으면 묻지 않고 막는다.
+    await configure({ actions: { NAME: "block" } });
+    await page.waitForTimeout(200);
+    await attach("letter.docx");
+    assert.ok(!(await asking()));
+    assert.deepStrictEqual(await got(), []);
+
+    const text = reports.join();
+    const sent = reports.splice(0).flatMap((r) => JSON.parse(r).findings).filter((f) => f.category !== "PHONE" || f.value !== "010-****-8888");
+    assert.deepStrictEqual(sent, [["파일 2개", "kept"], ["파일 1개", "kept"], ["파일 1개", "blocked"]]
+      .map(([value, result]) => ({ category: "FILE", value, result })), "파일에서 찾은 것은 보고하지 않는다");
+    assert.ok(!/members|letter|홍/.test(text));
+    await configure({ actions: {}, account: "", reportUrl: "" });
   },
 
   async "답변의 표시를 원래 값으로 복사한다"(kind) {

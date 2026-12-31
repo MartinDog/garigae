@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "garigae (가리개)",
-  "version": "0.4.0",
-  "description": "AI 챗봇에 보내기 전에 API 키와 개인정보(주민등록번호, 전화번호, 계좌번호, 카드번호)를 가립니다.",
+  "version": "0.5.0",
+  "description": "AI 챗봇에 보내기 전에 API 키와 개인정보(주민등록번호, 전화번호, 이름, 주소, 계좌번호)를 가립니다.",
   "minimum_chrome_version": "111",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "permissions": ["storage"],
@@ -29,7 +29,7 @@
         "https://gemini.google.com/*",
         "https://copilot.microsoft.com/*"
       ],
-      "js": ["rules.js", "settings.js", "ui.js", "restore.js", "content.js", "files.js"],
+      "js": ["rules.js", "settings.js", "ui.js", "restore.js", "content.js", "inspect.js", "files.js"],
       "run_at": "document_start",
       "all_frames": true
     }

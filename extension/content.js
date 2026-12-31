@@ -337,6 +337,9 @@
   globalThis.garigaeFiles = {
     action: () => files,
     reporting: () => reporting,
+    masker,
+    actionOf,
+    summary,
     // result: kept(붙임), blocked(막음)
     report: (count, result) => send([{ category: "FILE", value: `파일 ${count}개`, result }]),
   };

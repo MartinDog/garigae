@@ -679,6 +679,15 @@ class Files(Http):
         self.assertEqual((sum(m["totals"].values()), sum(s["count"] for s in m["sites"])), (2, 2))
         self.assertNotIn("FILE", [c["name"] for c in m["categories"]])
 
+    def test_quiet_devices(self):
+        now = time.time()
+        for account, days in (("kim", 0), ("lee", 7), ("lee", 9), ("park", 6)):
+            self.store.touch(account, now - days * 86400)
+        self.login()
+        d = self.data()
+        self.assertEqual([(x["name"], x["days"]) for x in d["devices"]], [("lee", 7), ("park", 6), ("kim", 0)])
+        self.assertEqual(d["quietDays"], 7)
+
     def test_attachments_are_never_masked(self):
         self.assertEqual(self.attach("kim", "masked"), 400)
 
@@ -785,9 +794,9 @@ class Users(Http):
         self.request("/api/logout", json_body={})
         self.assertEqual(self.log()[::-1], [
             ("admin", "login", ""), ("admin", "login_fail", ""), ("(없는 아이디)", "login_fail", ""), ("admin", "login", ""),
-            ("admin", "view", "최근 30일"), ("admin", "view", "최근 7일, 계정 kim, 종류 휴대폰 번호"),
+            ("admin", "view", "최근 30일"), ("admin", "view", "최근 7일, 계정 kim, 종류 전화번호"),
             ("admin", "export", "최근 7일, 0건"),
-            ("admin", "policy", "휴대폰 번호: 가리기 → 막기, 금칙어 0개 → 1개 (추가 1, 삭제 0)"),
+            ("admin", "policy", "전화번호: 가리기 → 막기, 금칙어 0개 → 1개 (추가 1, 삭제 0)"),
             ("admin", "company", "(없음) → 가리개상사"), ("admin", "user_add", "lee (열람자)"),
             ("admin", "user_role", "lee: 열람자 → 관리자"), ("admin", "user_delete", "lee"), ("admin", "logout", ""),
         ])

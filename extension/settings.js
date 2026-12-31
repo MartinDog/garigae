@@ -9,7 +9,7 @@
   const KEYS = ["actions", "expose", "files", "words", "account", "reportUrl"];
   // 가려서 보냄, 물어봄, 막음, 그대로 보냄
   const ACTIONS = ["mask", "warn", "block", "allow"];
-  // 첨부 파일은 내용을 검사하지 못한다. 물어봄, 막음, 그대로 둠
+  // 첨부 파일. 검사하고 물어봄, 막음, 그대로 둠
   const FILE_ACTIONS = ["warn", "block", "allow"];
   const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 

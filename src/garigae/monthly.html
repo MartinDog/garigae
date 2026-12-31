@@ -83,7 +83,7 @@
     <ul>
       <li>확장을 설치하지 않은 브라우저, 데스크톱 앱, 휴대폰, 위에 적지 않은 AI 서비스</li>
       <li id="files"></li>
-      <li>이름과 주소처럼 정해진 형식이 없는 정보</li>
+      <li>"이름:"이나 "과장님" 같은 단서가 없는 이름, 도로명이나 번지가 없는 주소</li>
     </ul>
     <p class="small">이 보고서는 도구가 기록한 내역을 집계한 것입니다. 모든 유출을 막았다거나 ISMS, ISMS-P 같은 인증을 받았다는 뜻이 아닙니다.</p>
     <table class="sign"><tr><th>작성</th><td></td><th>확인</th><td></td></tr></table>
@@ -142,10 +142,10 @@ function render(data) {
   const today = iso(new Date());
   const end = iso(new Date(y, m, 0));
   const last = end < today ? end : today;
-  $("files").textContent = "첨부 파일과 이미지의 내용" + ({
-    warn: " (검사하지 못하므로 붙이기 전에 직원에게 확인을 받습니다. 붙인 횟수만 셉니다)",
-    block: " (검사하지 못하므로 붙이지 못하게 막습니다. 막은 횟수만 셉니다)",
-  }[data.files] || "");
+  $("files").textContent = ({
+    warn: "PDF, 이미지, 옛 형식의 첨부 파일 (엑셀·워드·파워포인트·한글·CSV는 검사하고, 붙이기 전에 직원에게 확인을 받습니다)",
+    block: "첨부 파일의 내용 (붙이지 못하게 막습니다)",
+  }[data.files] || "첨부 파일과 이미지의 내용");
   if (document.activeElement !== $("company")) $("company").value = data.company;
   $("company").disabled = !data.admin;
   $("v-company").textContent = data.company || "(회사 이름을 위에 입력하세요)";

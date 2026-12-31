@@ -188,6 +188,11 @@
     </section>
 
     <section class="card">
+      <div class="head"><div><h2>확장 연결 상태</h2><p class="note" id="devices-note"></p></div></div>
+      <div class="tablewrap" id="devices"></div>
+    </section>
+
+    <section class="card">
       <div class="head"><div><h2>최근 내역</h2><p class="note" id="recent-note"></p></div></div>
       <div class="tablewrap" id="recent"></div>
     </section>
@@ -553,7 +558,7 @@ function renderRanked(id, key, items) {
 }
 
 // ── 최근 내역 ───────────────────────────────────────────
-const PII = ["EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE"];
+const PII = ["EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE", "NAME", "ADDRESS"];
 function renderRecent() {
   const shown = data.recent.length;
   const total = data.rows; // 첨부 파일도 들어 있다.
@@ -587,6 +592,15 @@ function renderFiles() {
       ...data.files.map((row) => line(label("account", row.name), row)))));
 }
 
+function renderDevices() {
+  const quiet = data.devices.filter((d) => d.days >= data.quietDays);
+  $("devices-note").textContent = `최근 ${data.quietDays}일 안에 접속한 계정 ${fmt(data.devices.length - quiet.length)}개, 접속하지 않은 계정 ${fmt(quiet.length)}개입니다.`
+    + (quiet.length ? " 아래 계정은 확장이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "");
+  $("devices").replaceChildren(...(quiet.length ? [el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, "계정"), el("th", {}, "마지막 접속"), el("th", { className: "num" }, "지난 날"))),
+    el("tbody", {}, ...quiet.map((d) => el("tr", {}, el("td", {}, d.name), el("td", {}, d.last), el("td", { className: "num" }, fmt(d.days) + "일")))))] : []));
+}
+
 function render() {
   renderFilters();
   $("t-findings").textContent = fmt(data.totals.findings);
@@ -600,6 +614,7 @@ function render() {
   renderRanked("by-account", "account", data.accounts);
   renderRanked("by-site", "site", data.sites);
   renderFiles();
+  renderDevices();
   renderRecent();
 
   $("to-policy").hidden = !data.admin;

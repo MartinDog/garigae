@@ -26,7 +26,7 @@ import time
 import urllib.request
 import webbrowser
 import zipfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,17 +41,19 @@ MAX_FINDINGS = 200
 RECENT = 200
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{0,31}\Z")
 # 현황판은 종류를 개인·사업자 정보와 나머지의 두 묶음으로 나눠 색을 칠한다.
-PII = ("EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE")
+PII = ("EMAIL", "RRN", "CARD", "BRN", "ACCOUNT", "PHONE", "NAME", "ADDRESS")
+# 이만큼 접속하지 않은 계정은 확장이 꺼졌거나 지워졌을 수 있다고 알린다.
+QUIET_DAYS = 7
 # 화면에 보여 줄 이름. 확장의 rules.js와 같다.
 NAMES = {
     "PRIVATE_KEY": "개인키", "JWT": "JWT", "GITHUB_TOKEN": "GitHub 토큰", "AWS_KEY": "AWS 액세스 키 ID",
     "AWS_SECRET": "AWS 시크릿 액세스 키", "URL_PASSWORD": "접속 URL의 비밀번호", "EMAIL": "이메일",
     "RRN": "주민등록번호·외국인등록번호", "CARD": "카드번호", "BRN": "사업자등록번호",
-    "ACCOUNT": "계좌번호", "PHONE": "휴대폰 번호", "WORD": "금칙어",
+    "ACCOUNT": "계좌번호", "PHONE": "전화번호", "NAME": "이름", "ADDRESS": "주소", "WORD": "금칙어",
 }
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
-# 첨부 파일을 다루는 방법. 내용을 검사하지 못하므로 가리기는 없다.
+# 첨부 파일을 다루는 방법. 물어보기는 읽을 수 있는 파일을 검사한 뒤에 묻는다.
 FILE_NAMES = {"warn": "물어보기", "block": "막기", "allow": "묻지 않음"}
 ACTION_NAMES = {"mask": "가리기", "warn": "물어보기", "block": "막기", "allow": "검사 안 함"}
 # 확장이 보고하는 처리 결과. kept는 물어봤을 때 직원이 그대로 두기를 고른 것이다.
@@ -284,6 +286,14 @@ class Store:
                     "INSERT INTO month_account VALUES (?, 1, ?) "
                     "ON CONFLICT (month) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first)",
                     (month, day))
+
+    def devices(self, now: Optional[float] = None) -> List[dict]:
+        """계정마다 확장이 마지막으로 접속한 날과 그 뒤로 지난 날수. 오래된 것부터."""
+        today = date.fromtimestamp(time.time() if now is None else now)
+        return [
+            {"name": name, "last": day, "days": (today - date.fromisoformat(day)).days}
+            for name, day in self._query("SELECT account, MAX(day) FROM active GROUP BY 1 ORDER BY 2, 1", [])
+        ]
 
     def log_policy(self, policy: dict, now: Optional[float] = None) -> None:
         with self.lock, self.db:
@@ -1089,6 +1099,8 @@ class Handler(BaseHTTPRequestHandler):
         days, filters = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters)
+            data["devices"] = app.store.devices()
+            data["quietDays"] = QUIET_DAYS
             data["reportUrl"] = app.report_url
             data["joinUrl"] = app.join_url
             data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"

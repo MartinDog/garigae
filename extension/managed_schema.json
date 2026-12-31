@@ -42,6 +42,12 @@
         "PHONE": {
           "type": "string"
         },
+        "NAME": {
+          "type": "string"
+        },
+        "ADDRESS": {
+          "type": "string"
+        },
         "WORD": {
           "type": "string"
         }
