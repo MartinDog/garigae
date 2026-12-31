@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 로그인</title>
+<style nonce="{{nonce}}">
+{{theme}}
+  body { display: grid; place-items: center; padding: 24px; }
+  .box { width: 100%; max-width: 380px; padding: 28px; display: grid; gap: 16px; }
+  label { display: grid; gap: 6px; color: var(--ink2); font-size: 12px; }
+</style>
+</head>
+<body>
+<form class="card box" id="form">
+  <div class="brand"><span class="mark"></span><h1>garigae 현황판</h1></div>
+  <label>관리자 비밀번호
+    <input type="password" id="password" autocomplete="current-password" autofocus required>
+  </label>
+  <p class="error" id="error" role="alert"></p>
+  <button class="primary" type="submit" id="submit">로그인</button>
+  <p class="note">비밀번호를 잊었으면 서버를 garigae serve --setup으로 다시 실행해 새로 정하세요.</p>
+</form>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("submit").disabled = true;
+  $("error").textContent = "";
+  try {
+    const res = await fetch("/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: $("password").value }),
+    });
+    if (res.ok) return location.assign("/");
+    $("error").textContent = (await res.json()).error || "로그인하지 못했습니다.";
+  } catch (err) {
+    $("error").textContent = "서버에 연결하지 못했습니다.";
+  }
+  $("submit").disabled = false;
+  $("password").select();
+});
+</script>
+</body>
+</html>

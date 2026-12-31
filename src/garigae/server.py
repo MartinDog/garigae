@@ -2,10 +2,10 @@
 
 표준 라이브러리만 쓴다. 저장은 SQLite 파일 하나다.
 받는 것은 계정, 사이트, 종류, 일부만 보이는 값이다. 프롬프트 원문은 받지 않는다.
+처음 실행하면 브라우저의 설정 마법사에서 관리자 비밀번호와 받을 범위를 정한다.
 """
 
 import argparse
-import base64
 import csv
 import hashlib
 import hmac
@@ -20,7 +20,9 @@ import ssl
 import sys
 import threading
 import time
+import webbrowser
 from datetime import datetime, timedelta
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -28,16 +30,23 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 
-USER = "admin"
 MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
 RECENT = 200
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{0,31}\Z")
+# 현황판은 종류를 개인정보와 키·비밀번호의 두 묶음으로 나눠 색을 칠한다.
+PII = ("EMAIL", "RRN", "CARD", "PHONE")
 # 로그인에 10번 실패한 주소는 5분 동안 받지 않는다.
 MAX_FAILURES = 10
 LOCK_SECONDS = 300
+SESSION_SECONDS = 12 * 3600
+COOKIE = "garigae_session"
+MIN_PASSWORD = 8
+PBKDF2_ROUNDS = 200_000
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+ANY_HOSTS = ("0.0.0.0", "::")
 
-DASHBOARD = Path(__file__).with_name("dashboard.html")
+PAGES = Path(__file__).parent
 
 
 def _clean(value: object, limit: int) -> str:
@@ -128,32 +137,38 @@ class Store:
         )
 
     def summary(self, days: int, filters: Dict[str, str], now: Optional[datetime] = None) -> dict:
-        """날짜는 서버 PC의 시간대로 나눈다."""
+        """날짜는 서버 PC의 시간대로 나눈다. pii는 그중 개인정보의 건수다."""
         now = now or datetime.now()
         first = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
         since = int(first.timestamp())
         where, args = self._where(since, filters)
+        pii = "COALESCE(SUM(category IN (%s)), 0)" % ", ".join("'%s'" % label for label in PII)
 
-        findings, events, accounts = self._query(
-            "SELECT COUNT(*), COUNT(DISTINCT event), COUNT(DISTINCT account) FROM finding" + where,
+        findings, personal, events, accounts = self._query(
+            f"SELECT COUNT(*), {pii}, COUNT(DISTINCT event), COUNT(DISTINCT account) FROM finding"
+            + where,
             args,
         )[0]
-        counts = dict(self._query(
-            "SELECT date(ts, 'unixepoch', 'localtime'), COUNT(*) FROM finding" + where + " GROUP BY 1",
-            args,
-        ))
+        counts = {
+            day: (count, p) for day, count, p in self._query(
+                f"SELECT date(ts, 'unixepoch', 'localtime'), COUNT(*), {pii} FROM finding"
+                + where + " GROUP BY 1",
+                args,
+            )
+        }
         daily = []
         for i in range(days):
             day = (first + timedelta(days=i)).strftime("%Y-%m-%d")
-            daily.append({"day": day, "count": counts.get(day, 0)})
+            count, p = counts.get(day, (0, 0))
+            daily.append({"day": day, "count": count, "pii": p})
 
         def ranked(column: str) -> list:
             rows = self._query(
-                f"SELECT {column}, COUNT(*) FROM finding" + where
+                f"SELECT {column}, COUNT(*), {pii} FROM finding" + where
                 + " GROUP BY 1 ORDER BY 2 DESC, 1",
                 args,
             )
-            return [{"name": name, "count": count} for name, count in rows]
+            return [{"name": name, "count": count, "pii": p} for name, count, p in rows]
 
         def options(column: str) -> list:
             # 고른 값이 목록에서 사라지지 않도록, 자기 자신의 조건은 빼고 센다.
@@ -163,7 +178,7 @@ class Store:
         return {
             "days": days,
             "keepDays": self.keep_days,
-            "totals": {"findings": findings, "events": events, "accounts": accounts},
+            "totals": {"findings": findings, "pii": personal, "events": events, "accounts": accounts},
             "daily": daily,
             "categories": ranked("category"),
             "accounts": ranked("account"),
@@ -180,14 +195,27 @@ class Store:
         }
 
 
-def _digest(password: str) -> str:
-    # 비밀번호는 서버가 만든 긴 무작위 값이라 느린 해시가 필요하지 않다.
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+def hash_password(password: str, salt: Optional[str] = None) -> dict:
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), PBKDF2_ROUNDS)
+    return {"salt": salt, "hash": digest.hex(), "rounds": PBKDF2_ROUNDS}
 
 
-def load_secrets(directory: Path, reset_password: bool = False,
-                 save: bool = True) -> Tuple[dict, Optional[str]]:
-    """보고 키와 관리자 비밀번호의 해시를 읽는다. 없으면 만든다. 새 비밀번호는 한 번만 돌려준다."""
+def check_password(password: str, saved: object) -> bool:
+    if not isinstance(saved, dict) or not all(isinstance(saved.get(k), str) for k in ("salt", "hash")):
+        return False
+    try:
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), bytes.fromhex(saved["salt"]),
+            int(saved.get("rounds", PBKDF2_ROUNDS)),
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(digest.hex(), saved["hash"])
+
+
+def load_settings(directory: Path) -> dict:
+    """server.json을 읽는다. 보고 키가 없으면 만든다(저장은 하지 않는다)."""
     path = directory / "server.json"
     try:
         data = json.loads(path.read_text("utf-8"))
@@ -195,24 +223,127 @@ def load_secrets(directory: Path, reset_password: bool = False,
         data = {}
     except (OSError, ValueError) as e:
         raise config.ConfigError(f"서버 설정 파일을 읽지 못했습니다: {path} ({e})") from e
-    password = None
+    if not isinstance(data, dict):
+        raise config.ConfigError(f"서버 설정 파일이 올바르지 않습니다: {path}")
     if not isinstance(data.get("report_key"), str):
         data["report_key"] = secrets.token_urlsafe(18)
-    if reset_password or not isinstance(data.get("password_sha256"), str):
-        password = secrets.token_urlsafe(12)
-        data["password_sha256"] = _digest(password)
-    if save:
-        save_secrets(directory, data)
-    return data, password
+    return data
 
 
-def save_secrets(directory: Path, data: dict) -> None:
+def save_settings(directory: Path, data: dict) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "server.json"
     # 처음부터 소유자만 읽을 수 있게 만든다.
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(json.dumps(data, indent=2) + "\n")
+
+
+def _lan_address() -> str:
+    """다른 PC가 이 PC를 부를 때 쓸 주소. 실제로 아무것도 보내지 않는다."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))
+        return s.getsockname()[0]
+    except OSError:
+        return "이-PC의-주소"
+    finally:
+        s.close()
+
+
+class App:
+    """서버를 다시 열어도 이어지는 상태. 설정, 저장소, 로그인한 세션."""
+
+    def __init__(self, directory: Path, settings: dict, store: Store, port: int = 8787,
+                 host: Optional[str] = None, keep_days: Optional[int] = None,
+                 scheme: str = "http", setup: bool = False):
+        self.directory = directory
+        self.settings = settings
+        self.store = store
+        self.port = port
+        self.scheme = scheme
+        # 명령어로 정한 값은 마법사에서 바꿀 수 없다.
+        self.fixed_host = host
+        self.fixed_keep_days = keep_days
+        self.setup_token = secrets.token_urlsafe(18) if setup or not self.configured else None
+        self.sessions: Dict[str, float] = {}
+        self.failures: Dict[str, Tuple[int, float]] = {}
+        self.lock = threading.Lock()
+        self.restart = False
+        store.keep_days = self.keep_days
+
+    @property
+    def configured(self) -> bool:
+        return isinstance(self.settings.get("password"), dict)
+
+    @property
+    def host(self) -> str:
+        return self.fixed_host or self.settings.get("host") or "127.0.0.1"
+
+    @property
+    def keep_days(self) -> int:
+        if self.fixed_keep_days is not None:
+            return self.fixed_keep_days
+        value = self.settings.get("keep_days", 90)
+        return value if isinstance(value, int) and value >= 0 else 90
+
+    def url(self, path: str = "/", external: bool = False) -> str:
+        """external이면 다른 PC가 쓸 주소, 아니면 이 PC에서 열 주소."""
+        host = self.host
+        if host in LOCAL_HOSTS or (host in ANY_HOSTS and not external):
+            host = "127.0.0.1"
+        elif host in ANY_HOSTS:
+            host = _lan_address()
+        return f"{self.scheme}://{host}:{self.port}{path}"
+
+    @property
+    def report_url(self) -> str:
+        return self.url("/report/" + self.settings["report_key"], external=True)
+
+    def locked(self, ip: str) -> bool:
+        now = time.time()
+        with self.lock:
+            count, since = self.failures.get(ip, (0, now))
+            if now - since > LOCK_SECONDS:
+                self.failures.pop(ip, None)
+                return False
+            return count >= MAX_FAILURES
+
+    def fail(self, ip: str) -> None:
+        with self.lock:
+            count, since = self.failures.get(ip, (0, time.time()))
+            self.failures[ip] = (count + 1, since)
+
+    def login(self) -> str:
+        token = secrets.token_urlsafe(24)
+        now = time.time()
+        with self.lock:
+            for old in [t for t, until in self.sessions.items() if until < now]:
+                del self.sessions[old]
+            self.sessions[token] = now + SESSION_SECONDS
+        return token
+
+    def logout(self, token: str) -> None:
+        with self.lock:
+            self.sessions.pop(token, None)
+
+    def session(self, token: str) -> bool:
+        with self.lock:
+            return self.sessions.get(token, 0) > time.time()
+
+    def apply_setup(self, password: str, scope: str, keep_days: int) -> bool:
+        """마법사의 선택을 저장한다. 받을 주소가 바뀌어 서버를 다시 열어야 하면 True."""
+        before = self.host
+        self.settings["password"] = hash_password(password)
+        self.settings["host"] = "0.0.0.0" if scope == "lan" else "127.0.0.1"
+        self.settings["keep_days"] = keep_days
+        save_settings(self.directory, self.settings)
+        self.store.keep_days = self.keep_days
+        self.store.purge()
+        with self.lock:
+            self.sessions.clear()
+        self.setup_token = None
+        return self.host != before
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,6 +353,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):  # noqa: A002
         pass
+
+    @property
+    def app(self) -> App:
+        return self.server.app
 
     def _send(self, status: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8",
               headers: Optional[Dict[str, str]] = None) -> None:
@@ -237,38 +372,44 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _authorized(self) -> bool:
-        """관리자가 아니면 응답을 보내고 False를 돌려준다."""
-        app = self.server
-        ip = self.client_address[0]
-        now = time.time()
-        with app.failures_lock:
-            count, since = app.failures.get(ip, (0, now))
-            if now - since > LOCK_SECONDS:
-                app.failures.pop(ip, None)
-                count = 0
-        if count >= MAX_FAILURES:
-            self._send(429, "로그인에 여러 번 실패했습니다. 5분 뒤에 다시 시도하세요.".encode("utf-8"))
-            return False
+    def _json(self, status: int, data: dict, headers: Optional[Dict[str, str]] = None) -> None:
+        self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8", headers)
 
-        header = self.headers.get("Authorization", "")
-        if header.startswith("Basic "):
-            try:
-                user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
-            except ValueError:
-                user = password = ""
-            ok = hmac.compare_digest(user.encode("utf-8"), USER.encode("utf-8"))
-            ok &= hmac.compare_digest(_digest(password), app.secrets["password_sha256"])
-            if ok:
-                return True
-            with app.failures_lock:
-                count, since = app.failures.get(ip, (0, now))
-                app.failures[ip] = (count + 1, since)
-        self._send(
-            401, "관리자 비밀번호가 필요합니다.".encode("utf-8"),
-            headers={"WWW-Authenticate": 'Basic realm="garigae", charset="UTF-8"'},
+    def _redirect(self, path: str) -> None:
+        self._send(302, headers={"Location": path})
+
+    def _page(self, name: str) -> None:
+        nonce = secrets.token_urlsafe(16)
+        html = (PAGES / name).read_text("utf-8")
+        html = html.replace("{{theme}}", (PAGES / "theme.css").read_text("utf-8"))
+        html = html.replace("{{nonce}}", nonce)
+        self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
+            "Content-Security-Policy":
+                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        })
+
+    def _token(self) -> str:
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookie[COOKIE].value if COOKIE in cookie else ""
+
+    def _signed_in(self) -> bool:
+        return self.app.session(self._token())
+
+    def _cookie(self, token: str, age: int) -> Dict[str, str]:
+        secure = "; Secure" if self.app.scheme == "https" else ""
+        return {"Set-Cookie": f"{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}"}
+
+    def _setup_allowed(self, token: object) -> bool:
+        expected = self.app.setup_token
+        return bool(expected) and isinstance(token, str) and hmac.compare_digest(
+            token.encode("utf-8"), expected.encode("utf-8")
         )
-        return False
 
     def _filters(self, query: Dict[str, List[str]]) -> Tuple[int, Dict[str, str]]:
         try:
@@ -279,26 +420,42 @@ class Handler(BaseHTTPRequestHandler):
         return min(max(days, 1), 366), filters
 
     def do_GET(self):  # noqa: N802
+        app = self.app
         url = urlsplit(self.path)
-        if url.path not in ("/", "/api/data", "/export.csv"):
-            return self._send(404, b"not found")
-        if not self._authorized():
-            return None
-        app = self.server
-        days, filters = self._filters(parse_qs(url.query, keep_blank_values=True))
-        if url.path == "/":
-            nonce = secrets.token_urlsafe(16)
-            html = DASHBOARD.read_text("utf-8").replace("{{nonce}}", nonce)
-            return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {
-                "Content-Security-Policy":
-                    f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        query = parse_qs(url.query, keep_blank_values=True)
+
+        if url.path == "/setup":
+            return self._page("setup.html") if app.setup_token else self._redirect("/")
+        if url.path == "/api/setup":
+            if not self._setup_allowed(query.get("token", [""])[0]):
+                return self._json(403, {"error": "설정 주소가 올바르지 않습니다."})
+            return self._json(200, {
+                "configured": app.configured,
+                "scope": "local" if app.host in LOCAL_HOSTS else "lan",
+                "scopeFixed": app.fixed_host is not None,
+                "keepDays": app.keep_days,
+                "keepDaysFixed": app.fixed_keep_days is not None,
+                "minPassword": MIN_PASSWORD,
             })
+        if url.path == "/login":
+            if not app.configured:
+                return self._redirect("/setup")
+            return self._redirect("/") if self._signed_in() else self._page("login.html")
+        if url.path == "/":
+            if not app.configured:
+                return self._redirect("/setup")
+            return self._page("dashboard.html") if self._signed_in() else self._redirect("/login")
+        if url.path not in ("/api/data", "/export.csv"):
+            return self._send(404, b"not found")
+        if not self._signed_in():
+            return self._json(401, {"error": "로그인이 필요합니다."})
+
+        days, filters = self._filters(query)
         if url.path == "/api/data":
             data = app.store.summary(days, filters)
-            data["reportPath"] = "/report/" + app.secrets["report_key"]
-            return self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
-                              "application/json; charset=utf-8")
+            data["reportUrl"] = app.report_url
+            data["scope"] = "local" if app.host in LOCAL_HOSTS else "lan"
+            return self._json(200, data)
         since = int((datetime.now() - timedelta(days=days - 1))
                     .replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         out = io.StringIO()
@@ -312,117 +469,205 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET  # noqa: N815
 
-    def do_POST(self):  # noqa: N802
-        app = self.server
-        prefix, _, key = urlsplit(self.path).path.rpartition("/")
-        if prefix != "/report" or not hmac.compare_digest(
-            key.encode("utf-8"), app.secrets["report_key"].encode("utf-8")
-        ):
-            return self._send(404, b"not found")
+    def _body(self) -> Optional[bytes]:
+        """본문을 읽는다. 길이가 없거나 너무 크면 응답을 보내고 None을 돌려준다."""
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
-            return self._send(411, b"length required")
+            self._send(411, b"length required")
+            return None
         if not 0 < length <= MAX_BODY:
-            return self._send(413, b"too large")
+            self._send(413, b"too large")
+            return None
+        return self.rfile.read(length)
+
+    def _form(self) -> Optional[dict]:
+        """관리 화면이 보낸 JSON. 다른 사이트의 폼이 흉내 낼 수 없게 Content-Type을 확인한다."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            self._send(415, b"json only")
+            return None
+        body = self._body()
+        if body is None:
+            return None
         try:
-            account, site, findings = parse_report(self.rfile.read(length))
+            data = json.loads(body.decode("utf-8"))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            self._send(400, b"bad request")
+            return None
+        return data
+
+    def do_POST(self):  # noqa: N802
+        app = self.app
+        path = urlsplit(self.path).path
+        if path == "/api/login":
+            return self._login()
+        if path == "/api/logout":
+            app.logout(self._token())
+            return self._json(200, {}, self._cookie("", 0))
+        if path == "/api/setup":
+            return self._setup()
+
+        prefix, _, key = path.rpartition("/")
+        if prefix != "/report" or not hmac.compare_digest(
+            key.encode("utf-8"), app.settings["report_key"].encode("utf-8")
+        ):
+            return self._send(404, b"not found")
+        body = self._body()
+        if body is None:
+            return None
+        try:
+            account, site, findings = parse_report(body)
         except (ValueError, UnicodeDecodeError):
             return self._send(400, b"bad report")
         app.store.add(account, site, self.client_address[0], findings)
         return self._send(204)
 
+    def _login(self) -> None:
+        app = self.app
+        ip = self.client_address[0]
+        if app.locked(ip):
+            return self._json(429, {"error": "로그인에 여러 번 실패했습니다. 5분 뒤에 다시 시도하세요."})
+        data = self._form()
+        if data is None:
+            return None
+        password = data.get("password")
+        if not isinstance(password, str) or not check_password(password, app.settings.get("password")):
+            app.fail(ip)
+            return self._json(401, {"error": "비밀번호가 맞지 않습니다."})
+        return self._json(200, {}, self._cookie(app.login(), SESSION_SECONDS))
+
+    def _setup(self) -> None:
+        app = self.app
+        data = self._form()
+        if data is None:
+            return None
+        if not self._setup_allowed(data.get("token")):
+            return self._json(403, {"error": "설정 주소가 올바르지 않습니다. 터미널에 나온 주소로 다시 여세요."})
+        password = data.get("password")
+        scope = "local" if app.host in LOCAL_HOSTS else "lan"
+        if app.fixed_host is None:
+            scope = data.get("scope")
+        keep_days = app.keep_days if app.fixed_keep_days is not None else data.get("keepDays")
+        if not isinstance(password, str) or not MIN_PASSWORD <= len(password) <= 200:
+            return self._json(400, {"error": f"비밀번호는 {MIN_PASSWORD}자 이상이어야 합니다."})
+        if scope not in ("local", "lan"):
+            return self._json(400, {"error": "받을 범위가 올바르지 않습니다."})
+        if isinstance(keep_days, bool) or not isinstance(keep_days, int) or not 0 <= keep_days <= 3650:
+            return self._json(400, {"error": "보관 기간이 올바르지 않습니다."})
+
+        restart = app.apply_setup(password, scope, keep_days)
+        self._json(200, {"reportUrl": app.report_url, "scope": scope, "restart": restart},
+                   self._cookie(app.login(), SESSION_SECONDS))
+        print("\n설정을 마쳤습니다.", flush=True)
+        if restart:
+            app.restart = True
+            # 응답을 보낸 뒤에 서버를 닫는다. 요청을 처리하는 중에는 닫을 수 없다.
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+        else:
+            _announce(app)
+        return None
+
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: Tuple[str, int], store: Store, secrets_: dict):
-        super().__init__(address, Handler)
-        self.store = store
-        self.secrets = secrets_
-        self.failures: Dict[str, Tuple[int, float]] = {}
-        self.failures_lock = threading.Lock()
+    def __init__(self, app: App, host: Optional[str] = None, port: Optional[int] = None):
+        super().__init__((host or app.host, app.port if port is None else port), Handler)
+        self.app = app
+        app.port = self.server_address[1]
 
 
-def _lan_address() -> str:
-    """다른 PC가 이 PC를 부를 때 쓸 주소. 실제로 아무것도 보내지 않는다."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def _announce(app: App) -> None:
+    if app.setup_token:
+        print(f"  설정 마법사  {app.url('/setup?token=' + app.setup_token)}")
+        print("               브라우저에서 이 주소를 열어 설정을 마치세요.")
+    if app.configured:
+        print(f"  현황판       {app.url('/')}")
+        print(f"  보고 주소    {app.report_url}")
+        print("               브라우저 확장의 '보고 주소'에 넣습니다.")
+        if app.host in LOCAL_HOSTS:
+            print("               지금은 이 PC에서 온 보고만 받습니다.")
+    print(f"  저장 위치    {app.directory}", flush=True)
+
+
+def _listen(app: App, cert: Optional[str], key: Optional[str]) -> Server:
     try:
-        s.connect(("192.0.2.1", 9))
-        return s.getsockname()[0]
-    except OSError:
-        return "이-PC의-주소"
-    finally:
-        s.close()
+        server = Server(app)
+    except OSError as e:
+        raise OSError(
+            f"{app.host}:{app.port}에서 서버를 열지 못했습니다. "
+            f"다른 프로그램이 이 포트를 쓰고 있으면 --port로 바꾸세요. ({e})"
+        ) from e
+    if cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        # 악수는 요청마다 따로 하게 해서, 느린 접속 하나가 다른 접속을 막지 않게 한다.
+        server.socket = context.wrap_socket(
+            server.socket, server_side=True, do_handshake_on_connect=False
+        )
+    return server
 
 
 def main(argv: List[str]) -> int:
     p = argparse.ArgumentParser(
         prog="garigae serve",
-        description="브라우저 확장이 보낸 가림 내역을 받아 현황판으로 보여 줍니다.",
+        description="브라우저 확장이 보낸 가림 내역을 받아 현황판으로 보여 줍니다. "
+        "처음 실행하면 브라우저에서 설정 마법사가 열립니다.",
     )
-    p.add_argument("--host", default="127.0.0.1",
-                   help="받을 주소. 다른 PC의 보고를 받으려면 0.0.0.0 (기본: 127.0.0.1)")
     p.add_argument("--port", type=int, default=8787, help="포트 (기본: 8787)")
     p.add_argument("--data", type=Path, default=None, metavar="DIR",
-                   help="내역과 비밀번호를 저장할 폴더 (기본: 설정 파일이 있는 폴더)")
-    p.add_argument("--keep-days", type=int, default=90, metavar="N",
-                   help="내역을 보관할 일수. 0이면 지우지 않음 (기본: 90)")
-    p.add_argument("--reset-password", action="store_true", help="관리자 비밀번호를 새로 만듦")
+                   help="내역과 설정을 저장할 폴더 (기본: 설정 파일이 있는 폴더)")
+    p.add_argument("--setup", action="store_true",
+                   help="설정 마법사를 다시 엶. 비밀번호를 잊었을 때도 씀")
+    p.add_argument("--no-browser", action="store_true", help="설정 마법사를 브라우저로 자동으로 열지 않음")
+    p.add_argument("--host", default=None,
+                   help="받을 주소를 직접 정함. 정하면 마법사에서 바꿀 수 없음 (예: 0.0.0.0)")
+    p.add_argument("--keep-days", type=int, default=None, metavar="N",
+                   help="내역을 보관할 일수를 직접 정함. 0이면 지우지 않음")
     p.add_argument("--cert", metavar="FILE", help="HTTPS 인증서 (PEM)")
     p.add_argument("--key", metavar="FILE", help="HTTPS 개인키 (PEM)")
     args = p.parse_args(argv)
     if bool(args.cert) != bool(args.key):
         p.error("--cert와 --key는 함께 써야 합니다.")
+    if args.keep_days is not None and args.keep_days < 0:
+        p.error("--keep-days는 0 이상이어야 합니다.")
 
     directory = args.data or config.path().parent
     directory.mkdir(parents=True, exist_ok=True)
-    # 새 비밀번호는 화면에 보여 줄 수 있게 된 뒤에 저장한다. 포트를 열지 못하면 저장하지 않는다.
-    secrets_, password = load_secrets(directory, args.reset_password, save=False)
-    store = Store(directory / "reports.db", args.keep_days)
+    settings = load_settings(directory)
+    store = Store(directory / "reports.db")
+    app = App(directory, settings, store, port=args.port, host=args.host, keep_days=args.keep_days,
+              scheme="https" if args.cert else "http", setup=args.setup)
     try:
-        server = Server((args.host, args.port), store, secrets_)
-    except OSError as e:
+        server = _listen(app, args.cert, args.key)
+    except OSError:
         store.close()
-        raise OSError(
-            f"{args.host}:{args.port}에서 서버를 열지 못했습니다. "
-            f"다른 프로그램이 이 포트를 쓰고 있으면 --port로 바꾸세요. ({e})"
-        ) from e
-    scheme = "http"
-    if args.cert:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(args.cert, args.key)
-        # 악수는 요청마다 따로 하게 해서, 느린 접속 하나가 다른 접속을 막지 않게 한다.
-        server.socket = context.wrap_socket(
-            server.socket, server_side=True, do_handshake_on_connect=False
-        )
-        scheme = "https"
-    save_secrets(directory, secrets_)
+        raise
+    save_settings(directory, settings)  # 보고 키를 남긴다.
 
-    port = server.server_address[1]
-    local = args.host in ("127.0.0.1", "localhost", "::1")
-    shown = "127.0.0.1" if local or args.host in ("0.0.0.0", "::") else args.host
-    reach = args.host if not local and args.host not in ("0.0.0.0", "::") else _lan_address()
     print("garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요.")
-    print(f"  현황판     {scheme}://{shown}:{port}/")
-    print(f"  사용자     {USER}")
-    if password:
-        print(f"  비밀번호   {password}")
-        print("             지금 한 번만 보여 줍니다. 잊었으면 --reset-password로 새로 만드세요.")
-    else:
-        print("  비밀번호   처음 실행할 때 보여 준 값 (잊었으면 --reset-password)")
-    print(f"  보고 주소  {scheme}://{reach}:{port}/report/{secrets_['report_key']}")
-    print("             브라우저 확장의 '보고 주소'에 넣습니다.")
-    if local:
-        print("  이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 --host 0.0.0.0으로 실행하세요.")
-    print(f"  저장 위치  {directory}", flush=True)
+    _announce(app)
+    if app.setup_token and not args.no_browser:
+        url = app.url("/setup?token=" + app.setup_token)
+        threading.Thread(target=lambda: webbrowser.open(url), daemon=True).start()
 
     try:
-        server.serve_forever()
+        while True:
+            try:
+                server.serve_forever()
+            finally:
+                server.server_close()
+            if not app.restart:
+                break
+            # 마법사에서 받을 범위를 바꿨다. 새 주소로 다시 연다.
+            app.restart = False
+            server = _listen(app, args.cert, args.key)
+            _announce(app)
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
         store.close()
     return 0
 

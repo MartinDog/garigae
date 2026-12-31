@@ -1,6 +1,5 @@
 """관리 서버 시험. 실제로 포트를 열고 요청을 보낸다."""
 
-import base64
 import json
 import os
 import sys
@@ -8,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -77,12 +77,12 @@ class StoreTest(unittest.TestCase):
         self.add("lee", "chatgpt.com", [("RRN", "old")], days_ago=10)
 
         s = self.store.summary(7, {}, now=self.now)
-        self.assertEqual(s["totals"], {"findings": 4, "events": 3, "accounts": 2})
+        self.assertEqual(s["totals"], {"findings": 4, "pii": 4, "events": 3, "accounts": 2})
         self.assertEqual(len(s["daily"]), 7)
         self.assertEqual([d["count"] for d in s["daily"]], [0, 0, 0, 0, 1, 1, 2])
         self.assertEqual(s["daily"][-1]["day"], "2026-12-30")
-        self.assertEqual(s["categories"][0], {"name": "EMAIL", "count": 2})
-        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3})
+        self.assertEqual(s["categories"][0], {"name": "EMAIL", "count": 2, "pii": 2})
+        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3, "pii": 3})
         self.assertEqual(s["recent"][0]["time"], "2026-12-30 15:00")
         self.assertEqual(self.store.summary(30, {}, now=self.now)["totals"]["findings"], 5)
 
@@ -90,7 +90,7 @@ class StoreTest(unittest.TestCase):
         self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("PHONE", "b")])
         self.add("lee", "claude.ai", [("EMAIL", "c")])
         s = self.store.summary(7, {"account": "kim", "category": "EMAIL"}, now=self.now)
-        self.assertEqual(s["totals"], {"findings": 1, "events": 1, "accounts": 1})
+        self.assertEqual(s["totals"], {"findings": 1, "pii": 1, "events": 1, "accounts": 1})
         self.assertEqual([r["value"] for r in s["recent"]], ["a"])
         # 고른 조건의 목록에는 다른 선택지가 남아 있어야 한다.
         self.assertEqual(s["options"]["account"], ["kim", "lee"])
@@ -101,6 +101,14 @@ class StoreTest(unittest.TestCase):
         self.add("kim", "chatgpt.com", [("EMAIL", "a")])
         s = self.store.summary(7, {"account": "kim' OR '1'='1"}, now=self.now)
         self.assertEqual(s["totals"]["findings"], 0)
+
+    def test_splits_personal_data_from_keys(self):
+        self.add("kim", "chatgpt.com", [("EMAIL", "a"), ("AWS_KEY", "b"), ("JWT", "c")])
+        s = self.store.summary(7, {}, now=self.now)
+        self.assertEqual((s["totals"]["findings"], s["totals"]["pii"]), (3, 1))
+        self.assertEqual(s["daily"][-1], {"day": "2026-12-30", "count": 3, "pii": 1})
+        self.assertEqual(s["accounts"][0], {"name": "kim", "count": 3, "pii": 1})
+        self.assertEqual(self.store.summary(7, {"account": "nobody"}, now=self.now)["totals"]["pii"], 0)
 
     def test_purge(self):
         self.add("kim", "chatgpt.com", [("EMAIL", "old")], days_ago=91)
@@ -126,7 +134,7 @@ class StoreTest(unittest.TestCase):
             self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "a")], now=late.timestamp())
             self.store.add("kim", "chatgpt.com", "10.0.0.1", [("EMAIL", "b")], now=early.timestamp())
             s = self.store.summary(2, {}, now=datetime(2026, 12, 30, 9, 0))
-            self.assertEqual(s["daily"], [{"day": "2026-12-29", "count": 1}, {"day": "2026-12-30", "count": 1}])
+            self.assertEqual([(d["day"], d["count"]) for d in s["daily"]], [("2026-12-29", 1), ("2026-12-30", 1)])
             self.assertEqual(s["recent"][0]["time"], "2026-12-30 00:30")
         finally:
             if old is None:
@@ -136,66 +144,112 @@ class StoreTest(unittest.TestCase):
             time.tzset()
 
 
-class Secrets(unittest.TestCase):
-    def test_created_once_and_reset(self):
+class Password(unittest.TestCase):
+    def test_hash_and_check(self):
+        saved = server.hash_password("correct-horse-9")
+        self.assertNotIn("correct-horse-9", json.dumps(saved))
+        self.assertTrue(server.check_password("correct-horse-9", saved))
+        self.assertFalse(server.check_password("correct-horse-8", saved))
+        self.assertNotEqual(saved["hash"], server.hash_password("correct-horse-9")["hash"])  # 소금이 다르다
+
+    def test_malformed_saved_value_never_matches(self):
+        for saved in (None, "x", {}, {"salt": "zz", "hash": "x"}, {"salt": 1, "hash": 2}):
+            with self.subTest(saved):
+                self.assertFalse(server.check_password("anything", saved))
+
+
+class Settings(unittest.TestCase):
+    def test_report_key_is_kept(self):
         with tempfile.TemporaryDirectory() as d:
-            first, password = server.load_secrets(Path(d))
-            self.assertTrue(password)
-            again, none = server.load_secrets(Path(d))
-            self.assertIsNone(none)
-            self.assertEqual(first, again)
-            reset, new = server.load_secrets(Path(d), reset_password=True)
-            self.assertNotEqual(new, password)
-            self.assertEqual(reset["report_key"], first["report_key"])
-            saved = (Path(d) / "server.json").read_text("utf-8")
-            self.assertNotIn(password, saved)
-            self.assertNotIn(new, saved)
+            first = server.load_settings(Path(d))
+            self.assertFalse((Path(d) / "server.json").exists())  # 읽기만으로는 저장하지 않는다
+            server.save_settings(Path(d), first)
+            self.assertEqual(server.load_settings(Path(d)), first)
             if os.name == "posix":
                 self.assertEqual((Path(d) / "server.json").stat().st_mode & 0o777, 0o600)
 
+    def test_command_line_values_win(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = server.Store(Path(d) / "reports.db")
+            self.addCleanup(store.close)
+            settings = {"report_key": "k", "host": "0.0.0.0", "keep_days": 30}
+            app = server.App(Path(d), dict(settings), store)
+            self.assertEqual((app.host, app.keep_days, store.keep_days), ("0.0.0.0", 30, 30))
+            app = server.App(Path(d), dict(settings), store, host="127.0.0.1", keep_days=7)
+            self.assertEqual((app.host, app.keep_days, store.keep_days), ("127.0.0.1", 7, 7))
+            self.assertTrue(app.report_url.startswith("http://127.0.0.1:8787/report/"))
+
+
+PASSWORD = "correct-horse-9"
+
 
 class Http(unittest.TestCase):
+    configured = True
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        directory = Path(self.dir.name)
-        self.secrets, self.password = server.load_secrets(directory)
-        self.store = server.Store(directory / "reports.db")
-        self.server = server.Server(("127.0.0.1", 0), self.store, self.secrets)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.directory = Path(self.dir.name)
+        settings = server.load_settings(self.directory)
+        if self.configured:
+            settings["password"] = server.hash_password(PASSWORD)
+        self.store = server.Store(self.directory / "reports.db")
         self.addCleanup(self.store.close)
+        self.app = server.App(self.directory, settings, self.store, port=0)
+        quiet = mock.patch.object(server, "print", create=True)  # 서버의 안내 출력을 숨긴다.
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        self.cookie = None
+        self.listen()
+        self.report_url = self.base + "/report/" + settings["report_key"]
+
+    def listen(self):
+        self.server = server.Server(self.app)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
-        self.report_url = self.base + "/report/" + self.secrets["report_key"]
 
-    def request(self, url, data=None, password=None, method=None):
-        req = urllib.request.Request(url, data=data, method=method)
+    def request(self, path, data=None, json_body=None, cookie=True):
+        url = path if path.startswith("http") else self.base + path
+        if json_body is not None:
+            data = json.dumps(json_body).encode()
+        req = urllib.request.Request(url, data=data)
         if data is not None:
-            req.add_header("Content-Type", "text/plain;charset=UTF-8")
-        if password is not None:
-            req.add_header("Authorization", "Basic " + base64.b64encode(("admin:" + password).encode()).decode())
+            req.add_header("Content-Type", "application/json" if json_body is not None else "text/plain;charset=UTF-8")
+        if cookie and self.cookie:
+            req.add_header("Cookie", self.cookie)
         try:
             with OPENER.open(req, timeout=5) as res:
                 return res.status, res.headers, res.read()
         except urllib.error.HTTPError as e:
             return e.code, e.headers, e.read()
 
+    def login(self, password=PASSWORD):
+        status, headers, _ = self.request("/api/login", json_body={"password": password}, cookie=False)
+        if status == 200:
+            self.cookie = headers["Set-Cookie"].split(";")[0]
+        return status
+
     def report(self, body=REPORT, url=None):
         return self.request(url or self.report_url, json.dumps(body).encode())[0]
 
     def data(self, query=""):
-        status, _, body = self.request(self.base + "/api/data" + query, password=self.password)
+        status, _, body = self.request("/api/data" + query)
         self.assertEqual(status, 200)
         return json.loads(body)
 
+
+class Reports(Http):
     def test_report_is_stored_and_shown(self):
         self.assertEqual(self.report(), 204)
+        self.login()
         d = self.data("?days=7")
-        self.assertEqual(d["totals"], {"findings": 2, "events": 1, "accounts": 1})
+        self.assertEqual(d["totals"], {"findings": 2, "pii": 2, "events": 1, "accounts": 1})
         self.assertEqual(d["recent"][0]["ip"], "127.0.0.1")
         self.assertEqual({r["value"] for r in d["recent"]}, {"010-****-5678", "k***@example.com"})
-        self.assertEqual(d["reportPath"], "/report/" + self.secrets["report_key"])
+        self.assertEqual(d["reportUrl"], self.report_url)
         self.assertEqual(self.data("?days=7&category=PHONE")["totals"]["findings"], 1)
         self.assertEqual(self.data("?days=abc")["days"], 30)
 
@@ -203,63 +257,171 @@ class Http(unittest.TestCase):
         self.assertEqual(self.report(url=self.base + "/report/wrong"), 404)
         self.assertEqual(self.report(url=self.base + "/report/"), 404)
         self.assertEqual(self.report(url=self.base + "/api/data"), 404)
+        self.login()
         self.assertEqual(self.data()["totals"]["findings"], 0)
 
     def test_report_is_validated(self):
         self.assertEqual(self.report({"findings": []}), 400)
         self.assertEqual(self.request(self.report_url, b"x" * (server.MAX_BODY + 1))[0], 413)
+        self.login()
         self.assertEqual(self.data()["totals"]["findings"], 0)
-
-    def test_admin_pages_need_password(self):
-        for path in ("/", "/api/data", "/export.csv"):
-            with self.subTest(path):
-                status, headers, body = self.request(self.base + path)
-                self.assertEqual(status, 401)
-                self.assertIn("Basic", headers["WWW-Authenticate"])
-                self.assertNotIn(self.secrets["report_key"].encode(), body)
-                self.assertEqual(self.request(self.base + path, password="wrong")[0], 401)
-        # 보고 키로는 현황판을 볼 수 없다.
-        self.assertEqual(self.request(self.base + "/", password=self.secrets["report_key"])[0], 401)
-        self.assertEqual(self.request(self.base + "/nothing", password=self.password)[0], 404)
-
-    def test_locks_out_after_repeated_failures(self):
-        for _ in range(server.MAX_FAILURES):
-            self.assertEqual(self.request(self.base + "/", password="wrong")[0], 401)
-        self.assertEqual(self.request(self.base + "/", password=self.password)[0], 429)
-        # 잠긴 동안에도 보고는 받는다.
-        self.assertEqual(self.report(), 204)
-
-    def test_dashboard(self):
-        status, headers, body = self.request(self.base + "/", password=self.password)
-        self.assertEqual(status, 200)
-        html = body.decode("utf-8")
-        self.assertNotIn("{{nonce}}", html)
-        csp = headers["Content-Security-Policy"]
-        self.assertIn("default-src 'none'", csp)
-        nonce = csp.split("script-src 'nonce-")[1].split("'")[0]
-        self.assertIn('<script nonce="%s">' % nonce, html)
-        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-        self.assertNotIn(self.secrets["report_key"], html)
-
-    def test_report_text_cannot_become_markup(self):
-        body = dict(REPORT, account="<img src=x onerror=alert(1)>")
-        self.assertEqual(self.report(body), 204)
-        html = self.request(self.base + "/", password=self.password)[2].decode("utf-8")
-        self.assertNotIn("onerror", html)  # 내역은 JSON으로만 나가고, 화면에는 textContent로 넣는다.
-        self.assertEqual(self.data()["accounts"][0]["name"], "<img src=x onerror=alert(1)>")
-        self.assertNotIn("innerHTML", html)
 
     def test_csv(self):
         body = dict(REPORT, account="=cmd()", findings=[{"category": "PHONE", "value": "+82 10-****-5678"}])
         self.report(body)
         self.report()
-        status, headers, raw = self.request(self.base + "/export.csv?category=PHONE", password=self.password)
+        self.login()
+        status, headers, raw = self.request("/export.csv?category=PHONE")
         self.assertEqual(status, 200)
         self.assertIn("attachment", headers["Content-Disposition"])
         lines = raw.decode("utf-8-sig").splitlines()
         self.assertEqual(lines[0], "시각,계정,사이트,종류,값(일부),IP")
         self.assertEqual(len(lines), 3)
         self.assertTrue(any(",'=cmd()," in line and ",'+82 10-****-5678," in line for line in lines))
+
+
+class Login(Http):
+    def test_pages_need_login(self):
+        for path, expected in (("/api/data", 401), ("/export.csv", 401)):
+            with self.subTest(path):
+                status, _, body = self.request(path)
+                self.assertEqual(status, expected)
+                self.assertNotIn(self.app.settings["report_key"].encode(), body)
+        # 로그인하지 않으면 현황판 대신 로그인 화면이 나온다. urllib은 302를 따라간다.
+        status, _, body = self.request("/")
+        self.assertIn("garigae 로그인", body.decode("utf-8"))
+        self.assertEqual(self.request("/nothing")[0], 404)
+
+    def test_login_and_logout(self):
+        self.assertEqual(self.login("wrong-password"), 401)
+        self.assertEqual(self.login(self.app.settings["report_key"]), 401)  # 보고 키로는 볼 수 없다
+        self.assertEqual(self.login(), 200)
+        self.assertIn("HttpOnly", self.request("/api/login", json_body={"password": PASSWORD})[1]["Set-Cookie"])
+        self.assertIn("garigae 현황판", self.request("/")[2].decode("utf-8"))
+        self.assertEqual(self.request("/api/logout", json_body={})[0], 200)
+        self.assertEqual(self.request("/api/data")[0], 401)
+
+    def test_forged_cookie(self):
+        self.cookie = server.COOKIE + "=made-up"
+        self.assertEqual(self.request("/api/data")[0], 401)
+        self.cookie = "not a cookie;;;="
+        self.assertEqual(self.request("/api/data")[0], 401)
+
+    def test_login_must_be_json(self):
+        # 다른 사이트의 폼은 application/json으로 보낼 수 없다.
+        status, _, _ = self.request("/api/login", data=json.dumps({"password": PASSWORD}).encode())
+        self.assertEqual(status, 415)
+
+    def test_locks_out_after_repeated_failures(self):
+        for _ in range(server.MAX_FAILURES):
+            self.assertEqual(self.login("wrong-password"), 401)
+        self.assertEqual(self.login(), 429)
+        self.assertEqual(self.report(), 204)  # 잠긴 동안에도 보고는 받는다.
+
+    def test_dashboard_page(self):
+        self.login()
+        status, headers, body = self.request("/")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertNotIn("{{", html)
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("default-src 'none'", csp)
+        nonce = csp.split("script-src 'nonce-")[1].split("'")[0]
+        self.assertIn('<script nonce="%s">' % nonce, html)
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertNotIn(self.app.settings["report_key"], html)
+
+    def test_report_text_cannot_become_markup(self):
+        self.assertEqual(self.report(dict(REPORT, account="<img src=x onerror=alert(1)>")), 204)
+        self.login()
+        html = self.request("/")[2].decode("utf-8")
+        self.assertNotIn("onerror", html)  # 내역은 JSON으로만 나가고, 화면에는 textContent로 넣는다.
+        self.assertEqual(self.data()["accounts"][0]["name"], "<img src=x onerror=alert(1)>")
+        for page in ("dashboard.html", "setup.html", "login.html"):
+            self.assertNotIn("innerHTML", (server.PAGES / page).read_text("utf-8"))
+
+
+class Setup(Http):
+    configured = False
+
+    def setup(self, **changes):
+        body = {"token": self.app.setup_token, "password": PASSWORD, "scope": "local", "keepDays": 30}
+        body.update(changes)
+        status, headers, raw = self.request("/api/setup", json_body=body, cookie=False)
+        if status == 200:
+            self.cookie = headers["Set-Cookie"].split(";")[0]
+        return status, json.loads(raw)
+
+    def test_everything_leads_to_the_wizard_first(self):
+        for path in ("/", "/login"):
+            self.assertIn("garigae 설정 마법사", self.request(path)[2].decode("utf-8"))
+        self.assertEqual(self.request("/api/data")[0], 401)
+        self.assertEqual(self.request("/api/login", json_body={"password": ""})[0], 401)
+        self.assertEqual(self.report(), 204)  # 설정 전에도 보고는 버리지 않는다.
+
+    def test_needs_the_token_from_the_terminal(self):
+        self.assertEqual(self.request("/api/setup?token=wrong")[0], 403)
+        self.assertEqual(self.request("/api/setup")[0], 403)
+        self.assertEqual(self.setup(token="wrong")[0], 403)
+        self.assertEqual(self.setup(token=None)[0], 403)
+        self.assertFalse(self.app.configured)
+        status, _, body = self.request("/api/setup?token=" + self.app.setup_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["scope"], "local")
+
+    def test_rejects_bad_choices(self):
+        self.assertEqual(self.setup(password="short")[0], 400)
+        self.assertEqual(self.setup(password=12345678)[0], 400)
+        self.assertEqual(self.setup(scope="internet")[0], 400)
+        self.assertEqual(self.setup(keepDays=-1)[0], 400)
+        self.assertEqual(self.setup(keepDays="90")[0], 400)
+        self.assertEqual(self.setup(keepDays=True)[0], 400)
+        self.assertFalse(self.app.configured)
+
+    def test_saves_and_signs_in(self):
+        token = self.app.setup_token
+        status, result = self.setup()
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"reportUrl": self.report_url, "scope": "local", "restart": False})
+        self.assertEqual(self.data()["keepDays"], 30)  # 바로 로그인된 상태다
+        saved = (self.directory / "server.json").read_text("utf-8")
+        self.assertNotIn(PASSWORD, saved)
+        self.assertEqual(json.loads(saved)["keep_days"], 30)
+        # 설정 주소는 한 번만 쓸 수 있다.
+        self.assertEqual(self.setup(token=token, password="another-password")[0], 403)
+        self.assertEqual(self.request("/api/setup?token=" + token)[0], 403)
+        self.cookie = None
+        self.assertEqual(self.login(), 200)
+
+    def test_changing_scope_reopens_the_server(self):
+        status, result = self.setup(scope="lan")
+        self.assertEqual((status, result["restart"]), (200, True))
+        self.thread.join(5)  # 응답을 보낸 뒤 스스로 닫힌다.
+        self.assertFalse(self.thread.is_alive())
+        self.assertTrue(self.app.restart)
+        self.assertEqual(self.app.host, "0.0.0.0")
+        self.server.server_close()
+        self.listen()
+        self.assertEqual(self.data()["scope"], "lan")  # 다시 열어도 로그인이 이어진다.
+
+    def test_rerun_replaces_password_and_signs_out_others(self):
+        self.setup()
+        old = self.cookie
+        app = self.app
+        app.setup_token = "again"  # garigae serve --setup
+        self.assertEqual(self.setup(password="a-new-password")[0], 200)
+        self.assertNotEqual(self.cookie, old)
+        self.cookie = old
+        self.assertEqual(self.request("/api/data")[0], 401)
+        self.assertEqual(self.login(), 401)
+        self.assertEqual(self.login("a-new-password"), 200)
+
+    def test_fixed_values_cannot_be_changed_in_the_wizard(self):
+        self.app.fixed_host = "127.0.0.1"
+        self.app.fixed_keep_days = 7
+        status, result = self.setup(scope="lan", keepDays=365)
+        self.assertEqual((status, result["scope"], result["restart"]), (200, "local", False))
+        self.assertEqual((self.app.host, self.app.keep_days), ("127.0.0.1", 7))
 
 
 class Cli(unittest.TestCase):

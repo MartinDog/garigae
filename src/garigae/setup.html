@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garigae 설정 마법사</title>
+<style nonce="{{nonce}}">
+{{theme}}
+  body { display: grid; place-items: center; padding: 24px; }
+  .box { width: 100%; max-width: 580px; padding: 28px; }
+  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .top .sub { margin-left: auto; }
+
+  .steps { display: flex; gap: 8px; margin: 0 0 24px; padding: 0; list-style: none; }
+  .steps li { flex: 1; display: grid; gap: 8px; color: var(--ink2); font-size: 12px; }
+  .steps li::before { content: ""; height: 4px; border-radius: 2px; background: var(--grid); }
+  .steps li.done::before { background: var(--key); }
+  .steps li.now::before { background: linear-gradient(90deg, var(--accent), var(--key)); box-shadow: 0 0 12px var(--key-soft); }
+  .steps li.now { color: var(--ink); font-weight: 600; }
+
+  section { display: grid; gap: 16px; }
+  section > h2 { font-size: 18px; }
+  section > h2 + p { color: var(--ink2); margin-top: -10px; }
+  label.field { display: grid; gap: 6px; color: var(--ink2); font-size: 12px; }
+  .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--key); box-shadow: 0 0 0 1px var(--key), 0 0 18px rgba(17, 172, 206, 0.18); }
+  .choice input { grid-row: span 2; margin-top: 4px; accent-color: var(--key); }
+  .choice b { font-weight: 600; }
+  .choice span { color: var(--ink2); font-size: 12px; grid-column: 2; }
+  .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
+  .actions .back { margin-right: auto; }
+
+  .address { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .address code { flex: 1; min-width: 0; padding: 10px 12px; word-break: break-all; }
+  ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  .status { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); }
+  .status.ok { border-color: var(--key); }
+  .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--ink2); flex: none; animation: pulse 1.4s ease-in-out infinite; }
+  .status.ok .pulse { background: var(--key); box-shadow: 0 0 12px var(--key); animation: none; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+</style>
+</head>
+<body>
+<main class="card box">
+  <div class="top">
+    <div class="brand"><span class="mark"></span><h1>garigae 설정 마법사</h1></div>
+    <span class="sub" id="count"></span>
+  </div>
+  <ol class="steps" id="steps">
+    <li>비밀번호</li><li>받을 범위</li><li>확장 연결</li>
+  </ol>
+
+  <section id="blocked" hidden>
+    <h2>이 주소로는 설정할 수 없습니다</h2>
+    <p>서버를 실행한 터미널에 나온 <b>설정 마법사</b> 주소를 그대로 열어 주세요. 주소는 서버를 실행할 때마다 바뀌고, 설정을 마치면 더 쓸 수 없습니다.</p>
+  </section>
+
+  <form id="step1" hidden>
+    <section>
+      <h2>관리자 비밀번호를 정하세요</h2>
+      <p id="intro">현황판을 볼 때 쓰는 비밀번호입니다.</p>
+      <label class="field">비밀번호 <span id="min"></span>
+        <input type="password" id="pw1" autocomplete="new-password" required>
+      </label>
+      <label class="field">비밀번호 확인
+        <input type="password" id="pw2" autocomplete="new-password" required>
+      </label>
+      <p class="error" id="error1" role="alert"></p>
+      <div class="actions"><button class="primary" type="submit">다음</button></div>
+    </section>
+  </form>
+
+  <form id="step2" hidden>
+    <section>
+      <h2>어디서 오는 보고를 받을까요?</h2>
+      <p>나중에 garigae serve --setup으로 다시 정할 수 있습니다.</p>
+      <label class="choice"><input type="radio" name="scope" value="lan">
+        <b>사내의 다른 PC에서도 받기</b>
+        <span>직원 PC의 확장이 이 PC로 보고를 보냅니다. 같은 네트워크의 PC가 이 PC의 현황판 주소에 접속할 수 있게 됩니다.</span>
+      </label>
+      <label class="choice"><input type="radio" name="scope" value="local">
+        <b>이 PC에서만 받기</b>
+        <span>혼자 먼저 써 볼 때 고릅니다. 다른 PC는 접속할 수 없습니다.</span>
+      </label>
+      <p class="note" id="scope-fixed" hidden>받을 범위는 서버를 실행한 명령어(--host)에서 정해져 있어 여기서 바꿀 수 없습니다.</p>
+      <label class="field">내역을 보관할 기간
+        <select id="keep">
+          <option value="30">30일</option>
+          <option value="90">90일</option>
+          <option value="180">180일</option>
+          <option value="365">1년</option>
+          <option value="0">지우지 않음</option>
+        </select>
+      </label>
+      <p class="error" id="error2" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="back" id="back">이전</button>
+        <button class="primary" type="submit" id="save">설정 저장</button>
+      </div>
+    </section>
+  </form>
+
+  <section id="step3" hidden>
+    <h2>확장을 연결하세요</h2>
+    <p>설정을 저장했습니다. 이제 각 PC의 브라우저 확장에 아래 주소를 넣습니다.</p>
+    <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
+    <ol>
+      <li>직원 PC의 크롬에서 garigae 확장의 <b>옵션</b>을 엽니다.</li>
+      <li><b>보고 주소</b>에 위 주소를 붙여넣고, <b>계정</b>에 그 직원을 알아볼 이름을 적습니다.</li>
+      <li>챗봇 입력창에 가짜 전화번호(예: 010-1234-5678)를 입력하고 보내 봅니다.</li>
+    </ol>
+    <div class="status" id="status" role="status"><span class="pulse"></span><span id="status-text">첫 보고를 기다리는 중입니다…</span></div>
+    <p class="note" id="firewall" hidden></p>
+    <div class="actions"><button class="primary" type="button" id="finish">나중에 연결하고 현황판 열기</button></div>
+  </section>
+</main>
+
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+const PANELS = ["step1", "step2", "step3"];
+const token = new URLSearchParams(location.search).get("token") || "";
+// 주소창과 방문 기록에 토큰이 남지 않게 한다.
+history.replaceState(null, "", "/setup");
+
+function show(index) {
+  PANELS.forEach((id, i) => ($(id).hidden = i !== index));
+  [...$("steps").children].forEach((li, i) => {
+    li.className = i < index ? "done" : i === index ? "now" : "";
+    if (i === index) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+  });
+  $("count").textContent = `${index + 1} / ${PANELS.length}`;
+  const first = $(PANELS[index]).querySelector("input:not([type=radio]), button.primary");
+  if (first) first.focus();
+}
+
+let info = null;
+async function start() {
+  let res = null;
+  try {
+    res = await fetch("/api/setup?token=" + encodeURIComponent(token), { cache: "no-store" });
+  } catch (e) { /* 아래에서 처리 */ }
+  if (!res || !res.ok) {
+    $("steps").hidden = true;
+    $("blocked").hidden = false;
+    return;
+  }
+  info = await res.json();
+  $("min").textContent = `(${info.minPassword}자 이상)`;
+  if (info.configured) $("intro").textContent = "기존 비밀번호를 새 비밀번호로 바꿉니다. 받아 둔 내역은 그대로 둡니다.";
+  document.querySelector(`input[name=scope][value=${info.scope}]`).checked = true;
+  if (info.scopeFixed) {
+    document.querySelectorAll("input[name=scope]").forEach((input) => (input.disabled = true));
+    $("scope-fixed").hidden = false;
+  }
+  const keep = $("keep");
+  if (![...keep.options].some((o) => o.value === String(info.keepDays))) {
+    keep.append(new Option(`${info.keepDays}일`, info.keepDays));
+  }
+  keep.value = String(info.keepDays);
+  keep.disabled = info.keepDaysFixed;
+  show(0);
+}
+
+$("step1").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const a = $("pw1").value;
+  const error = a.length < info.minPassword ? `비밀번호는 ${info.minPassword}자 이상이어야 합니다.`
+    : a !== $("pw2").value ? "두 비밀번호가 서로 다릅니다." : "";
+  $("error1").textContent = error;
+  if (!error) show(1);
+});
+$("back").addEventListener("click", () => show(0));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function fetchData() {
+  const res = await fetch("/api/data?days=1", { cache: "no-store" });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+
+$("step2").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("save").disabled = true;
+  $("error2").textContent = "";
+  try {
+    const res = await fetch("/api/setup", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token, password: $("pw1").value,
+        scope: document.querySelector("input[name=scope]:checked").value,
+        keepDays: Number($("keep").value),
+      }),
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || "저장하지 못했습니다.");
+    if (result.restart) {
+      // 받을 범위가 바뀌면 서버가 잠깐 닫혔다가 다시 열린다.
+      $("save").textContent = "서버를 다시 여는 중…";
+      for (let i = 0; i < 40; i++) {
+        await sleep(300);
+        try { await fetchData(); break; } catch (err) { /* 아직 열리지 않았다 */ }
+      }
+    }
+    $("report").textContent = result.reportUrl;
+    if (result.scope === "lan") {
+      $("firewall").textContent = `보고가 오지 않으면 이 PC의 방화벽이 ${new URL(result.reportUrl).port}번 포트를 막고 있지 않은지 확인하세요.`;
+      $("firewall").hidden = false;
+    }
+    show(2);
+    watch();
+  } catch (err) {
+    $("error2").textContent = err.message;
+    $("save").disabled = false;
+    $("save").textContent = "설정 저장";
+  }
+});
+
+// 첫 보고가 올 때까지 2초마다 확인한다.
+async function watch() {
+  let before = null; // 마법사를 다시 돌리는 경우, 이미 받아 둔 내역은 세지 않는다.
+  for (;;) {
+    try {
+      const data = await fetchData();
+      if (before === null) before = data.totals.findings;
+      if (data.totals.findings > before) {
+        const last = data.recent[0];
+        $("status").classList.add("ok");
+        $("status-text").textContent = `보고를 받았습니다. (${last.account || "계정 없음"} · ${last.site || "사이트 없음"})`;
+        $("finish").textContent = "현황판 열기";
+        return;
+      }
+    } catch (err) { /* 다음에 다시 확인한다 */ }
+    await sleep(2000);
+  }
+}
+
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("report").textContent);
+    $("copy").textContent = "복사했습니다";
+  } catch (e) {
+    getSelection().selectAllChildren($("report"));
+    $("copy").textContent = "선택했습니다 (Ctrl+C)";
+  }
+  setTimeout(() => ($("copy").textContent = "복사"), 2500);
+});
+$("finish").addEventListener("click", () => location.assign("/"));
+start();
+</script>
+</body>
+</html>

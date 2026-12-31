@@ -92,39 +92,46 @@ ChatGPT 같은 웹 챗봇의 입력창에서 동작합니다. 붙여넣는 글�
 
 ## 관리 서버
 
-브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에서 명령 한 줄로 실행합니다. Python만 있으면 되고 데이터베이스를 따로 설치하지 않습니다.
+브라우저 확장이 가린 내역을 한곳에 모아 보는 현황판입니다. 사무실 PC 한 대에서 명령 한 줄로 실행하고, 나머지 설정은 브라우저의 설정 마법사에서 합니다. Python만 있으면 되고 데이터베이스를 따로 설치하지 않습니다.
 
 ![garigae 현황판](docs/dashboard.png)
 
 *가짜 내역으로 찍은 화면입니다.*
 
 ```console
-$ garigae serve --host 0.0.0.0
+$ garigae serve
 garigae 관리 서버를 시작했습니다. 끝내려면 Ctrl+C를 누르세요.
-  현황판     http://127.0.0.1:8787/
-  사용자     admin
-  비밀번호   (처음 실행할 때 한 번만 보여 줍니다)
-  보고 주소  http://192.168.0.10:8787/report/...
+  설정 마법사  http://127.0.0.1:8787/setup?token=...
 ```
 
-1. 출력된 **보고 주소**를 각 PC의 확장 옵션이나 브라우저 정책의 `reportUrl`에 넣습니다. 주소는 현황판 맨 아래에서 다시 볼 수 있습니다.
-2. 브라우저로 **현황판** 주소를 열고 `admin`과 비밀번호로 로그인합니다.
+처음 실행하면 브라우저에 설정 마법사가 열립니다. 열리지 않으면 터미널에 나온 주소를 직접 엽니다.
 
-현황판에서는 날짜별 건수, 종류·계정·사이트별 순위, 최근 내역을 보고 CSV로 내려받을 수 있습니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있습니다.
+| 단계 | 하는 일 |
+|---|---|
+| 1. 비밀번호 | 현황판에 로그인할 관리자 비밀번호를 정합니다. |
+| 2. 받을 범위 | 이 PC의 보고만 받을지, 사내 다른 PC의 보고도 받을지 고릅니다. 내역을 보관할 기간도 정합니다. |
+| 3. 확장 연결 | 확장에 넣을 보고 주소를 보여 주고, 첫 보고가 들어오는지 확인합니다. |
+
+![설정 마법사](docs/setup-connect.png)
+
+설정을 마치면 현황판이 열립니다. 다음부터는 `garigae serve`만 실행하면 됩니다. 설정을 바꾸거나 비밀번호를 잊었으면 `garigae serve --setup`으로 마법사를 다시 엽니다.
+
+현황판에서는 날짜별 건수, 개인정보와 키·비밀번호의 비율, 종류·계정·사이트별 순위, 최근 내역을 봅니다. 기간, 계정, 종류, 사이트로 걸러 볼 수 있고 CSV로 내려받을 수 있습니다.
 
 | | 내용 |
 |---|---|
 | 저장하는 것 | 계정, 사이트, 종류, 일부만 보이는 값(`010-****-5678`), 보낸 PC의 IP 주소, 받은 시각 |
-| 저장하지 않는 것 | 입력한 글 전체, 값 전체 |
-| 보관 기간 | 90일 뒤에 지움 (`--keep-days`로 변경) |
-| 저장 위치 | 설정 파일이 있는 폴더의 `reports.db` (`--data`로 변경) |
+| 저장하지 않는 것 | 입력한 글 전체, 값 전체, 관리자 비밀번호의 원문 |
+| 보관 기간 | 마법사에서 정함 (기본 90일) |
+| 저장 위치 | 설정 파일이 있는 폴더의 `reports.db`와 `server.json` (`--data`로 변경) |
 
-옵션은 `garigae serve --help`로 볼 수 있습니다. 비밀번호를 잊었으면 `--reset-password`로 새로 만듭니다.
+나머지 옵션은 `garigae serve --help`로 볼 수 있습니다.
 
 쓰기 전에 알아 둘 점:
 
 - **사내망에서만 쓰세요.** 인터넷에서 접속할 수 있게 열어 두지 마세요.
 - 기본은 HTTP라서 같은 네트워크에서는 비밀번호와 내역을 엿볼 수 있습니다. `--cert`와 `--key`로 HTTPS를 켤 수 있지만, 직접 만든 인증서는 각 PC가 신뢰하도록 등록해야 확장이 보고를 보낼 수 있습니다.
+- 설정 마법사의 주소는 서버를 실행한 사람만 알 수 있고, 설정을 마치면 쓸 수 없게 됩니다.
 - 서버가 꺼져 있는 동안의 보고는 사라집니다. 확장은 다시 보내지 않습니다.
 - 보고 주소를 아는 사람은 가짜 보고를 보낼 수 있습니다. 보고 주소로는 현황판을 볼 수 없습니다.
 - 다른 PC의 보고를 받으려면 서버 PC의 방화벽에서 포트(기본 8787)를 열어야 할 수 있습니다.
@@ -218,7 +225,7 @@ A browser extension for ChatGPT, Claude, Gemini and Copilot on the web is in [ex
 
 As a Claude Code plugin (`/plugin install garigae --marketplace MartinDog/garigae`), it checks every prompt you submit. A prompt with secrets is blocked before it reaches Claude, and the masked version is copied to your clipboard to paste and resend. Hooks cannot rewrite a prompt, so blocking is how it works. It checks prompts only, not files that Claude reads with its tools.
 
-For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
+For teams, `garigae serve` runs a small report server and dashboard on one office PC (Python standard library and SQLite, no other setup). A browser setup wizard opens on first run to set the admin password, choose whether to accept reports from other PCs, and confirm that the extension is connected. The extension reports the account, site, kind and a partially masked value (`010-****-5678`) for each masked item — never the prompt or the full value — and the dashboard shows counts by day, kind, account and site.
 
 It is rule-based and does not find names, addresses, bank account numbers or generic passwords. Review the output before you share it. For scanning a whole repository use gitleaks or TruffleHog.
 

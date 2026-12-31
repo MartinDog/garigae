@@ -38,4 +38,4 @@ garigae = "garigae.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-garigae = ["*.html"]
+garigae = ["*.html", "*.css"]
