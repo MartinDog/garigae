@@ -1,9 +1,9 @@
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
-from typing import Collection, Dict, List, Set, Tuple
+from typing import Callable, Collection, Dict, List, Optional, Set, Tuple
 
-from .rules import COMBOS, LABELS, PERSONAL, RULES, WORD, _address_key, table_values, word_pattern
+from .rules import COMBO_NAMES, COMBOS, LABELS, PERSONAL, RULES, WORD, _address_key, table_values, word_pattern
 
 # 다른 곳에서도 찾아볼 이름의 수. 수만 줄의 명단에서 느려지지 않게 한다.
 MAX_NAMES = 500
@@ -18,8 +18,13 @@ class Finding:
     key: str
 
 
-def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> List[Finding]:
-    """민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다."""
+def find(text: str, skip: Collection[str] = (), words: Collection[str] = (),
+         rank: Optional[Callable[[str], int]] = None) -> List[Finding]:
+    """민감정보의 위치를 앞에서부터 순서대로, 겹치지 않게 돌려준다.
+
+    rank는 종류마다 얼마나 엄하게 다루는지(작을수록 엄함)를 돌려준다. 겹치면 엄한 쪽을 남긴다.
+    금칙어를 막기로 정했는데 그 말이 든 이메일만 남으면, 금칙어를 막지 못하기 때문이다.
+    """
     found: List[Finding] = []
     for rule in RULES:
         if rule.label in skip:
@@ -54,12 +59,13 @@ def find(text: str, skip: Collection[str] = (), words: Collection[str] = ()) -> 
                 found.append(Finding(WORD, start, end, match.group().lower()))
 
     priority = {label: i for i, label in enumerate(LABELS)}
-    found.sort(key=lambda f: (f.start, priority[f.label]))
+    order = lambda f: (rank(f.label) if rank else 0, priority[f.label])  # noqa: E731
+    found.sort(key=lambda f: (f.start, order(f)))
     result: List[Finding] = []
     for f in found:
         if not result or f.start >= result[-1].end:
             result.append(f)
-        elif priority[f.label] < priority[result[-1].label]:
+        elif order(f) < order(result[-1]):
             result[-1] = f
     return result
 
@@ -87,12 +93,25 @@ def judge(text: str, findings: List[Finding]) -> Tuple[int, Dict[str, int]]:
     return len({(label, key) for label, key, _ in items}), {name: n for name, n in combos.items() if n}
 
 
+def why(text: str, findings: List[Finding], limit: int = 0, combos: Collection[str] = ()) -> List[str]:
+    """건수 정책(limit)과 조합 정책(combos)에 걸린 이유를 문장으로 돌려준다. 확장의 why와 같다."""
+    if not limit and not combos:
+        return []
+    count, hit = judge(text, findings)
+    reasons = []
+    if limit and count >= limit:
+        reasons.append(f"개인정보가 {count}건 들어 있습니다. 한 번에 {limit}건 이상은 보낼 수 없습니다.")
+    reasons += [f"{COMBO_NAMES[name]}가 같은 줄에 있습니다. ({hit[name]}줄)" for name in COMBOS if name in combos and name in hit]
+    return reasons
+
+
 class Masker:
     """같은 값에 같은 번호를 붙인다. 원본 값은 이 객체의 메모리에만 있다."""
 
     def __init__(self, skip: Collection[str] = (), words: Collection[str] = ()):
         self.skip = skip
         self.words = words
+        self.rank: Optional[Callable[[str], int]] = None  # 겹칠 때 남길 쪽을 정하는 함수. find의 rank.
         self.counts: Dict[str, int] = {}
         self._names: Dict[Tuple[str, str], str] = {}
         self._reserved: Set[str] = set()
@@ -113,7 +132,7 @@ class Masker:
         self.reserve(text)
         parts = []
         pos = 0
-        for f in find(text, self.skip, self.words):
+        for f in find(text, self.skip, self.words, self.rank):
             parts += [text[pos : f.start], self._name(f)]
             pos = f.end
             self.counts[f.label] = self.counts.get(f.label, 0) + 1

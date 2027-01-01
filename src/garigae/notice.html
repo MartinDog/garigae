@@ -10,6 +10,14 @@
   .choice { margin: 4mm 0; }
   .choice span { margin-right: 10mm; }
   .signs { margin-top: 8mm; text-align: right; line-height: 2.4; }
+  /* 처리 방법을 네 가지 다 쓰는 정책에서도 첫 장이 한 쪽에 들어가게 한다. Claude Code의 안내가 더해지면 조금 더 좁힌다. */
+  @media print {
+    .sheet { font-size: 10.2pt; }
+    .sheet h2 { margin-top: 4mm; }
+    .sheet td, .sheet th { padding-top: 1mm; padding-bottom: 1mm; }
+    .with-code .sheet { font-size: 9.8pt; }
+    .with-code .sheet h2 { margin-top: 3.5mm; }
+  }
 </style>
 </head>
 <body class="inside">
@@ -36,6 +44,7 @@
   <p>업무용 PC의 브라우저에 설치한 확장이 ChatGPT, Claude, Gemini, Copilot 웹 화면에서만 동작합니다. 입력창에서 아래 종류를 찾으면 정해진 대로 처리합니다. 가린 값은 그 PC의 화면에서만 다시 볼 수 있습니다.</p>
   <table><thead><tr><th>처리 방법</th><th>종류</th></tr></thead><tbody id="actions"></tbody></table>
   <p id="files"></p>
+  <p id="code" hidden></p>
 
   <h2>3. 회사가 기록하는 것과 기록하지 않는 것</h2>
   <table>
@@ -111,6 +120,12 @@ function render(data) {
     block: "파일과 이미지는 첨부하지 못하게 막고, 막은 사실과 파일 수를 기록합니다. 내용은 검사하지 않습니다.",
     allow: "파일과 이미지는 검사하지 않고, 첨부했는지도 기록하지 않습니다.",
   }[data.files];
+  // Claude Code를 연결한 PC가 있거나 보고를 켰을 때만 적는다.
+  $("code").hidden = !(data.codeReport || data.codeDevices);
+  $("sheets").classList.toggle("with-code", !$("code").hidden);
+  $("code").textContent = "개발 도구인 Claude Code를 회사 서버에 연결한 PC에서도 프롬프트를 보낼 때 같은 정책으로 처리합니다. "
+    + (data.codeReport ? "찾은 종류와 처리 결과를 기록하며, 값과 프롬프트, 프로젝트 이름, 파일 경로는 기록하지 않습니다."
+      : "찾은 것은 기록하지 않고, 접속한 시각과 플러그인의 버전만 기록합니다.");
   // 시스템 관리의 "기록할 내용"에 맞춘다.
   const file = "파일을 첨부하거나 첨부가 막힌 사실과 파일 수(가려서 첨부했는지, 원본을 첨부했는지, 검사하지 못한 파일인지)";
   const link = "확장이 서버에 접속한 시각, 확장의 버전과 적용 중인 정책의 번호";

@@ -1,9 +1,10 @@
 import argparse
 import codecs
 import sys
+import time
 from typing import List, Optional, Tuple
 
-from . import __version__, clipboard, config, hook
+from . import __version__, clipboard, company, config, hook
 from .core import Masker, find
 from .rules import LABELS, clean_words
 
@@ -39,7 +40,8 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="garigae",
         description="붙여넣기 전에 로그와 코드의 키·개인정보를 가립니다.",
-        epilog="설정: garigae config --help  |  관리 서버: garigae serve, https, backup, autostart --help  |  "
+        epilog="설정: garigae config --help  |  회사 서버에 연결: garigae link --help  |  "
+        "관리 서버: garigae serve, https, backup, autostart --help  |  "
         "종료 코드: 0 정상, 1 --check에서 발견, 2 오류",
     )
     p.add_argument("files", nargs="*", metavar="FILE", help="생략하면 표준 입력")
@@ -85,6 +87,71 @@ def _config(argv: List[str]) -> int:
         print(f"  {label:<13} {'노출' if label in expose else '가림'}")
     # 금칙어 자체가 비밀일 수 있다. 화면이나 AI의 대화에 남지 않게 개수만 보여 준다.
     print(f"금칙어 {len(words)}개" + (" (설정 파일에서 볼 수 있습니다)" if words else ""))
+    return 0
+
+
+_LINKS = {"ok": "연결되어 있습니다.", "network": "서버에 연결하지 못했습니다. 마지막으로 받은 정책을 씁니다.",
+          "refused": "서버가 이 PC의 연결을 받지 않습니다. 관리자에게 알리세요.", "error": "서버가 알 수 없는 답을 했습니다."}
+
+
+def _link(argv: List[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="garigae link",
+        description="이 PC의 Claude Code 플러그인을 회사의 관리 서버에 연결합니다. 연결하면 회사 정책을 따릅니다. "
+        "주소 없이 실행하면 지금 상태를 보여 줍니다.",
+    )
+    p.add_argument("address", nargs="?", metavar="설치 주소", help="관리자가 알려 준 확장 설치 주소")
+    p.add_argument("--name", default="", metavar="이름", help="현황판에 나올 이 PC의 이름")
+    p.add_argument("--fingerprint", default="", metavar="지문", help="관리 화면에 나온 인증서의 SHA-256 지문")
+    p.add_argument("--off", action="store_true", help="연결을 끊음. 서버의 목록에서는 관리자가 끊습니다")
+    args = p.parse_args(argv)
+
+    if args.off:
+        print("연결을 끊었습니다. 이 PC의 설정을 다시 씁니다." if company.remove() else "연결되어 있지 않습니다.")
+        return 0
+    if args.address:
+        def confirm(shown: str) -> bool:
+            if not sys.stdin.isatty():
+                return False
+            print(f"서버가 직접 만든 인증서를 씁니다. 인증서의 지문(SHA-256):\n  {shown}")
+            return input("관리자가 알려 준 지문과 같습니까? [y/N] ").strip().lower() in ("y", "yes")
+
+        try:
+            state = company.link(args.address, args.name, args.fingerprint, confirm)
+        except company.LinkError as e:
+            print(f"garigae: {e}", file=sys.stderr)
+            return 2
+        print("연결했습니다. 다음 프롬프트부터 회사 정책을 따릅니다.")
+    else:
+        state = company.load()
+        if not state:
+            print("회사 서버에 연결되어 있지 않습니다. 이 PC의 설정(garigae config)을 씁니다.")
+            return 0
+        state = company.refresh(state, force=True)
+        company.flush(state)
+
+    rules = company.rules(state)
+    at = state.get("at")
+    print(f"서버: {state['base']}")  # 키는 보여 주지 않는다.
+    print(f"이름: {state.get('account') or ''}")
+    print(f"상태: {_LINKS.get(str(state.get('link')), '')}")
+    if isinstance(at, (int, float)):
+        print(f"정책을 받은 때: {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}")
+    if rules:
+        for action, text in (("block", "막기"), ("warn", "물어보기"), ("allow", "검사 안 함")):
+            labels = [label for label in LABELS if rules.actions[label] == action]
+            print(f"  {text}: {', '.join(labels) if labels else '없음'}")
+        print("  그 밖의 종류는 가립니다. 물어보기도 Claude Code에서는 가립니다.")
+        # 금칙어 자체가 비밀일 수 있다. 화면이나 AI의 대화에 남지 않게 개수만 보여 준다.
+        print(f"  회사 금칙어 {len(rules.words)}개")
+        print(f"  한 번에 개인정보 {rules.limit}건 이상이면 막기" if rules.limit else "  건수 정책 없음")
+        if rules.combos:
+            print(f"  같은 줄에 있으면 막는 조합 {len(rules.combos)}개")
+        print("  찾은 것의 종류와 처리 결과를 서버에 보고합니다. 값과 글은 보내지 않습니다." if rules.report
+              else "  서버에 보고하지 않습니다.")
+    queued = len(state.get("outbox") or [])
+    if queued:
+        print(f"보내지 못한 보고 {queued}건")
     return 0
 
 
@@ -149,12 +216,14 @@ def _run(argv: List[str]) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    # 이름이 config, hook, serve, autostart인 파일은 ./config처럼 경로로 적는다.
+    # 이름이 config, link, hook, serve, autostart인 파일은 ./config처럼 경로로 적는다.
     if argv[:1] == ["hook"]:
         return hook.main()  # 실패하면 Claude Code가 프롬프트를 막도록 예외를 그대로 둔다.
     try:
         if argv[:1] == ["config"]:
             return _config(argv[1:])
+        if argv[:1] == ["link"]:
+            return _link(argv[1:])
         if argv[:1] == ["serve"]:
             from . import server  # 훅이 느려지지 않게, 쓸 때만 불러온다.
 

@@ -99,6 +99,13 @@
     <div class="row"><button type="button" id="add-book">묶음 추가</button><span class="sub" id="books-note"></span></div>
   </section>
   <section class="card">
+    <h2>개발 도구 (Claude Code)</h2>
+    <p class="note">개발자 PC의 Claude Code 플러그인을 이 서버에 연결하면, 프롬프트를 보낼 때 위의 정책을 그대로 따릅니다. 플러그인은 글을 바꿔 줄 수 없어서 "가리기"와 "물어보기"는 원래 글을 막고 가린 글을 다시 보내게 합니다. "막기"와 명단 막기에 걸린 글은 보내지 못합니다. 연결하는 방법은 현황판의 확장 프로그램 화면에 있습니다.</p>
+    <div class="checks"><label><input type="checkbox" id="code-report">Claude Code에서 찾은 것도 보고받기</label></div>
+    <p class="note">켜면 찾은 종류와 처리 결과(가림, 막음)가 현황판에 "Claude Code"로 나옵니다. 값, 프롬프트의 내용, 프로젝트 이름, 파일 경로는 받지 않습니다. 꺼 두면 연결 상태(마지막 접속, 버전, 정책 번호)만 받습니다.</p>
+    <p class="caution">직원의 업무 기록이 늘어납니다. 켜기 전에 고지·동의서를 새로 받으세요. 고지·동의서에는 켠 대로 나옵니다.</p>
+  </section>
+  <section class="card">
     <h2>저장하기 전에 확인하기</h2>
     <h3>바꾼 것과 지난 기록</h3>
     <ul id="changes"></ul>
@@ -154,6 +161,7 @@ function render(data) {
     tr.append(Object.assign(document.createElement("td"), { className: "past", id: "past-" + label }));
     return tr;
   }));
+  $("code-report").checked = data.codeReport;
   $("limit").value = data.limit || "";
   $("limit-note").textContent = `"한 번"은 전송 한 번, 붙여넣기 한 번, 파일 하나입니다. 글과 파일은 따로 셉니다. "한 건"은 서로 다른 값 하나여서, 같은 전화번호가 여러 번 나와도 1건입니다. `
     + `세는 종류는 ${data.personal.map((label) => NAMES[label]).join(", ")}입니다. "검사 안 함"으로 둔 종류는 세지 않습니다. ${data.minLimit}에서 ${data.maxLimit} 사이로 정하고, 쓰지 않으려면 비워 두세요.`;
@@ -181,6 +189,7 @@ function chosen() {
     actions, files: $("files").value, words: $("words").value.split("\n"), books: books(),
     limit: limit === "" ? 0 : Number(limit),
     combos: [...document.querySelectorAll("#combos input:checked")].map((input) => input.value),
+    codeReport: $("code-report").checked,
   };
 }
 
@@ -222,6 +231,7 @@ function check() {
     line(`${text}가 같은 줄에 있으면 막기: ${on ? "켬" : "끔"}.`, on ? "어느 줄에 있었는지는 받지 않아 지난 기록으로는 알 수 없습니다. 아래에서 예시 글로 시험해 보세요." : "");
   }
   if (now.files !== about.files) line("첨부 파일을 다루는 방법을 바꿨습니다.");
+  if (now.codeReport !== about.codeReport) line(`Claude Code의 탐지 보고: ${now.codeReport ? "받음" : "받지 않음"}.`, now.codeReport ? "고지·동의서를 새로 받으세요." : "");
   $("changes").replaceChildren(...(items.length ? items : [make("li", {}, "바꾼 것이 없습니다.")]));
   $("past-note").textContent = !past ? ""
     : `"지난 ${past.days}일" 칸은 그 종류가 들어 있던 전송·붙여넣기·첨부의 횟수${about.collect === "stat" ? "" : "와 계정 수"}입니다. `

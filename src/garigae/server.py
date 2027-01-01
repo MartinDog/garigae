@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, backup, config, tls
-from .rules import COMBOS, LABELS, MAX_LIMIT, MAX_WORDS, MIN_LIMIT, PERSONAL, clean_words
+from .rules import COMBO_NAMES, COMBOS, LABELS, MAX_LIMIT, MAX_WORDS, MIN_LIMIT, NAMES, PERSONAL, clean_words
 
 MAX_BODY = 64 * 1024
 MAX_FINDINGS = 200
@@ -44,14 +44,6 @@ RECENT = 200
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{0,31}\Z")
 # 이만큼 접속하지 않은 계정은 확장이 꺼졌거나 지워졌을 수 있다고 알린다.
 QUIET_DAYS = 7
-# 화면에 보여 줄 이름. 확장의 rules.js와 같다.
-NAMES = {
-    "PRIVATE_KEY": "개인키", "JWT": "JWT", "GITHUB_TOKEN": "GitHub 토큰", "AWS_KEY": "AWS 액세스 키 ID",
-    "AWS_SECRET": "AWS 시크릿 액세스 키", "API_KEY": "API 키·인증 토큰", "URL_PASSWORD": "접속 URL의 비밀번호",
-    "PASSWORD": "설정의 비밀번호·비밀값", "EMAIL": "이메일", "RRN": "주민등록번호·외국인등록번호",
-    "PASSPORT": "여권번호", "CARD": "카드번호", "BRN": "사업자등록번호", "ACCOUNT": "계좌번호",
-    "DRIVER": "운전면허번호", "PHONE": "전화번호", "NAME": "이름", "ADDRESS": "주소", "WORD": "금칙어",
-}
 # 가리기, 물어보기, 막기, 그대로. 확장의 settings.js와 같다.
 ACTIONS = ("mask", "warn", "block", "allow")
 # 첨부 파일을 다루는 방법. 물어보기는 읽을 수 있는 파일을 검사한 뒤에 묻는다.
@@ -83,6 +75,8 @@ VERSION = re.compile(r"[0-9]{1,5}(\.[0-9]{1,5}){0,3}\Z")
 POLICY_VERSION = re.compile(r"[0-9a-f]{12}\Z")
 # 공용 보고 주소로 접속한 계정. 기기별 키가 없어 계정마다 한 줄로 적는다.
 SHARED = "shared:"
+# Claude Code 플러그인을 연결한 PC. 기기의 kind와 보고의 사이트 자리에 쓴다. company.py의 SITE와 같다.
+CODE, CODE_SITE = "code", "Claude Code"
 MAX_DEVICES = 5000
 # 내려받고 한 번도 쓰지 않은 기기 키는 이만큼 지나면 지운다.
 UNUSED_DAYS = 30
@@ -125,12 +119,6 @@ PRESETS = [
      "actions": {"PRIVATE_KEY": "block", "EMAIL": "warn"},
      "note": "개인키는 막고 나머지 키와 비밀번호는 가립니다. 코드와 로그에 흔한 이메일 주소는 가릴지 묻습니다."},
 ]
-# 조합 정책의 이름. 확장의 COMBO_NAMES와 같다.
-COMBO_NAMES = {
-    "contact": "이름과 연락처(전화번호, 이메일)",
-    "account": "이름과 계좌번호",
-    "id": "이름과 주민등록번호·여권번호·운전면허번호",
-}
 # 정책을 바꿀 때 보여 주는 지난 기록의 기간.
 IMPACT_DAYS = 30
 # 보안 점검을 이만큼 하지 않으면 종으로 알린다.
@@ -293,9 +281,13 @@ def clean_policy(data: dict) -> dict:
     combos = data.get("combos", [])
     if not isinstance(combos, list) or any(not isinstance(name, str) or name not in COMBOS for name in combos):
         raise ValueError("모르는 조합이 있습니다.")
+    # Claude Code 플러그인이 찾은 것도 보고받을지. 직원의 업무 기록이 늘어나므로 관리자가 켜야 받는다.
+    code_report = data.get("codeReport", False)
+    if not isinstance(code_report, bool):
+        raise ValueError("Claude Code의 보고를 받을지는 켬이나 끔으로 정하세요.")
     policy = {"actions": {label: actions.get(label, "mask") for label in LABELS},
               "files": files, "words": clean_words(words), "books": clean_books(data.get("books", [])),
-              "limit": limit, "combos": [name for name in COMBOS if name in combos]}
+              "limit": limit, "combos": [name for name in COMBOS if name in combos], "codeReport": code_report}
     # 확장은 금칙어를 MAX_WORDS개까지만 받는다. 넘으면 뒤의 말이 조용히 빠지므로 저장할 때 막는다.
     for account in [""] + sorted({account for book in policy["books"] for account in book["to"]}):
         count = len(words_for(policy, account, personal=True))
@@ -412,6 +404,9 @@ class Store:
                 "seen INTEGER NOT NULL DEFAULT 0, version TEXT NOT NULL DEFAULT '', "
                 "policy TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0)"
             )
+            if "kind" not in [row[1] for row in self.db.execute("PRAGMA table_info(device)")]:
+                # 브라우저 확장은 비어 있고, Claude Code 플러그인은 code다.
+                self.db.execute("ALTER TABLE device ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
             # 이미 받은 보고의 번호. 확장은 응답을 받지 못하면 같은 보고를 다시 보낸다.
             self.db.execute("CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, ts INTEGER NOT NULL)")
             # 관리 화면의 접속 기록. 줄마다 앞 줄의 해시를 이어, 중간을 고치거나 지우면 드러나게 한다.
@@ -484,15 +479,21 @@ class Store:
                     "ON CONFLICT (month) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first)",
                     (month, day))
 
-    def enroll(self, account: str, now: Optional[float] = None) -> str:
+    def enroll(self, account: str, now: Optional[float] = None, kind: str = "") -> str:
         """직원 PC 한 대가 쓸 키를 만든다. 키는 여기서 한 번 돌려줄 뿐 저장하지 않는다."""
         now = time.time() if now is None else now
         key = secrets.token_urlsafe(24)
         with self.lock, self.db:
             if self.db.execute("SELECT COUNT(*) FROM device").fetchone()[0] >= MAX_DEVICES:
                 raise ValueError("등록한 PC가 너무 많습니다. 쓰지 않는 PC의 연결을 끊으세요.")
-            self.db.execute("INSERT INTO device (id, account, made) VALUES (?, ?, ?)", (device_id(key), account, int(now)))
+            self.db.execute("INSERT INTO device (id, account, made, kind) VALUES (?, ?, ?, ?)",
+                            (device_id(key), account, int(now), kind))
         return key
+
+    def kind(self, device: str) -> str:
+        """기기가 브라우저 확장("")인지 Claude Code 플러그인(code)인지."""
+        rows = self._query("SELECT kind FROM device WHERE id = ?", [device])
+        return rows[0][0] if rows else ""
 
     def owner(self, key: str) -> Optional[str]:
         """기기 키의 계정. 모르는 키이거나 연결을 끊은 키면 None."""
@@ -542,20 +543,21 @@ class Store:
         today = date.fromtimestamp(time.time() if now is None else now)
         since = lambda day: (today - date.fromisoformat(day)).days  # noqa: E731
         rows, known = [], set()
-        for key, account, seen, version, policy, revoked in self._query(
-                "SELECT id, account, seen, version, policy, revoked FROM device", []):
+        for key, account, seen, version, policy, revoked, kind in self._query(
+                "SELECT id, account, seen, version, policy, revoked, kind FROM device", []):
             known.add(account)
             if revoked:
                 continue
             last = self._day(seen) if seen else ""
             shared = key.startswith(SHARED)
             rows.append({"id": "" if shared else key[:12], "name": account, "last": last,
-                         "days": since(last) if last else None, "version": version, "policy": policy, "shared": shared})
+                         "days": since(last) if last else None, "version": version, "policy": policy, "shared": shared,
+                         "kind": kind})
         # 이 표를 두기 전부터 접속하던 계정
         for name, day in self._query("SELECT account, MAX(day) FROM active GROUP BY 1", []):
             if name not in known:
                 rows.append({"id": "", "name": name, "last": day, "days": since(day),
-                             "version": "", "policy": "", "shared": True})
+                             "version": "", "policy": "", "shared": True, "kind": ""})
         return sorted(rows, key=lambda row: (row["last"] or "9999", row["name"]))
 
     def log_policy(self, policy: dict, now: Optional[float] = None) -> None:
@@ -858,6 +860,8 @@ def policy_changes(before: dict, after: dict) -> str:
         was_on, now_on = name in before.get("combos", []), name in after.get("combos", [])
         if was_on != now_on:
             parts.append(f"{COMBO_NAMES[name]}가 같은 줄에 있으면 막기: {'켬' if now_on else '끔'}")
+    if before.get("codeReport", False) != after.get("codeReport", False):
+        parts.append(f"Claude Code의 탐지 보고: {'받음' if after.get('codeReport') else '받지 않음'}")
     old, new = set(before["words"]), set(after["words"])
     if old != new:
         parts.append(f"금칙어 {len(old)}개 → {len(new)}개 (추가 {len(new - old)}, 삭제 {len(old - new)})")
@@ -1195,7 +1199,7 @@ class App:
         policy = self.policy
         return {"actions": policy["actions"], "files": policy["files"],
                 "words": words_for(policy, account, personal), "collect": self.collect,
-                "limit": policy["limit"], "combos": policy["combos"]}
+                "limit": policy["limit"], "combos": policy["combos"], "codeReport": policy["codeReport"]}
 
     @property
     def sent_policy(self) -> dict:
@@ -1285,7 +1289,8 @@ class App:
         # 현황판의 확장 프로그램 표와 같은 기준이다. 오래 접속하지 않은 PC는 버전과 정책을 따지지 않는다.
         quiet = lambda d: d["days"] is not None and d["days"] >= QUIET_DAYS  # noqa: E731
         active = lambda d: d["days"] is not None and not quiet(d)  # noqa: E731
-        outdated = lambda d: active(d) and (not d["version"] or newer(current, d["version"]))  # noqa: E731
+        latest = lambda d: __version__ if d["kind"] == CODE else current  # noqa: E731
+        outdated = lambda d: active(d) and (not d["version"] or newer(latest(d), d["version"]))  # noqa: E731
         count = lambda test: sum(1 for d in devices if test(d))  # noqa: E731
         if not devices:
             add("devices", "확장을 설치한 PC", "warn", "아직 없습니다.", "현황판의 확장 프로그램에 있는 설치 주소를 직원에게 알립니다.",
@@ -1297,7 +1302,8 @@ class App:
                  "{n}대가 공용 주소(모든 PC가 함께 쓰는 주소)로 보고합니다. 한 대씩 연결을 끊을 수 없고, 받을 PC를 정한 사내 사전도 받지 못합니다.",
                  "그 PC에서 설치 주소를 열어 확장을 다시 설치합니다."),
                 ("outdated", "예전 버전의 확장", count(outdated),
-                 "{n}대의 확장이 서버가 나눠 주는 것보다 예전 버전입니다.", "그 PC에서 설치 주소를 열어 확장을 다시 설치합니다."),
+                 "{n}대의 확장이 서버가 나눠 주는 것보다 예전 버전입니다.",
+                 "그 PC에서 설치 주소를 열어 확장을 다시 설치합니다. Claude Code를 연결한 PC는 플러그인을 업데이트합니다."),
                 ("behind", "정책을 받지 못한 PC", count(lambda d: active(d) and not outdated(d) and d["policy"] != d["expected"]),
                  "{n}대가 지금의 정책을 아직 받지 못했습니다. AI 서비스를 열면 5분 안에 받습니다.",
                  "하루가 지나도 그대로면 그 PC의 확장 옵션에서 연결 확인을 누릅니다."),
@@ -1645,6 +1651,9 @@ class Handler(BaseHTTPRequestHandler):
         """확장 연결 상태. 관리자에게만 설치 주소를 준다."""
         app = self.app
         return {"devices": app.devices(), "quietDays": QUIET_DAYS, "extensionVersion": extension_version(),
+                "codeVersion": __version__,
+                # Claude Code를 연결하는 명령에 넣는다. 서버가 직접 만든 인증서는 PC가 모르기 때문이다.
+                "fingerprint": tls.prints(app.own_cert)["sha256"] if app.own_cert and self._is_admin() else "",
                 "policyVersion": app.policy_version, "joinUrl": app.join_url if self._is_admin() else None}
 
     def _manage_devices(self) -> None:
@@ -1692,6 +1701,15 @@ class Handler(BaseHTTPRequestHandler):
                 since = 0
             now = int(time.time())
             return self._json(200, {"now": now, "connected": bool(since) and app.store.seen(account, since)})
+        if what == "code":
+            # garigae link가 부른다. Claude Code 플러그인이 쓸 이 PC만의 키와 지금의 정책을 준다.
+            try:
+                device = app.store.enroll(account, kind=CODE)
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            sent = app.policy_for(account, personal=True)
+            app.store.log("(Claude Code 연결)", self.client_address[0], "device_add", account)
+            return self._json(200, {"key": device, "account": account, "policy": dict(sent, version=policy_version(sent))})
         if what == "extension.zip":
             # 이 화면을 연 주소가 곧 그 PC에서 서버에 닿는 주소다. 서버 PC에서 열었으면 사내 주소를 넣는다.
             host = self.headers.get("Host", "")
@@ -2025,6 +2043,14 @@ class Handler(BaseHTTPRequestHandler):
         if not sender:
             return self._send(404, b"not found", headers=readable)
         device, account = sender
+        if device and app.store.kind(device) == CODE:
+            # Claude Code의 보고는 관리자가 켰을 때만 남긴다. 꺼져 있으면 받았다고만 답해 플러그인이 다시 보내지 않게 한다.
+            if not app.policy["codeReport"]:
+                return self._send(204, headers=readable)
+            site = CODE_SITE
+            findings = [(category, "", result) for category, _, result in findings if category != FILE]  # 값은 받지 않는다.
+            if not findings:
+                return self._send(204, headers=readable)
         # 같은 번호의 보고가 다시 와도 받았다고 답한다.
         if app.store.add(account, site, self.client_address[0], findings, event_id=event,
                          collect=app.collect) and device and app.collect != "stat":
@@ -2035,7 +2061,9 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         policy = app.policy
         about = dict(policy, labels=LABELS, company=app.company, keepDays=app.keep_days, collect=app.collect,
-                     wordCount=len(policy["words"]), admin=self._is_admin(), backupKeep=app.backup_keep)
+                     wordCount=len(policy["words"]), admin=self._is_admin(), backupKeep=app.backup_keep,
+                     # 고지·동의서가 Claude Code를 연결한 PC가 있을 때만 그 이야기를 적는다.
+                     codeDevices=sum(1 for d in app.store.devices() if d["kind"] == CODE))
         if not about["admin"]:
             about["words"], about["books"] = [], []  # 금칙어는 그 자체가 비밀일 수 있다.
             return about

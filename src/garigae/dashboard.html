@@ -211,6 +211,10 @@
         <p class="note">직원 PC의 크롬에서 이 주소를 열면 확장 설치 마법사가 나옵니다. 그 PC만 쓰는 보고 주소와 이름, 지금의 회사 정책이 들어 있는 확장 프로그램을 내려받아 설치합니다.</p>
         <div class="address"><code id="report"></code><button type="button" id="copy">복사</button></div>
         <p class="note" id="report-note"></p>
+        <details id="code"><summary>Claude Code를 쓰는 개발자 PC 연결</summary>
+          <p class="note">개발자가 자기 PC의 터미널에서 아래 명령을 실행하면 Claude Code 플러그인이 회사 정책을 따릅니다. "이름" 자리에 그 PC를 쓰는 사람의 이름을 적습니다. 이 명령에는 설치 주소가 들어 있으니 채팅 AI에 붙여넣지 말라고 알려 주세요. 찾은 것을 보고받을지는 정책 관리에서 정하며, 처음에는 받지 않습니다.</p>
+          <div class="address"><code id="code-command"></code></div>
+        </details>
         <details id="shared"><summary>브라우저 정책으로 한꺼번에 배포할 때 쓰는 공용 보고 주소</summary>
           <p class="note">그룹 정책(GPO)처럼 모든 PC에 같은 설정을 넣을 때 reportUrl에 적는 주소입니다. 이 주소로 연결한 PC는 한 대씩 끊을 수 없으니, 직원에게 알려 주지 마세요.</p>
           <div class="address"><code id="shared-url"></code></div>
@@ -624,7 +628,8 @@ function renderExtension() {
   const isQuiet = (d) => d.days !== null && d.days >= data.quietDays;
   const waiting = (d) => d.days === null; // 확장을 내려받고 아직 넣지 않았다.
   // 버전을 알려 주지 않는 것은 예전 확장이다.
-  const outdated = (d) => !d.version || (data.extensionVersion && older(d.version, data.extensionVersion));
+  const latest = (d) => (d.kind === "code" ? data.codeVersion : data.extensionVersion); // Claude Code 플러그인은 서버와 버전이 같다.
+  const outdated = (d) => !d.version || (latest(d) && older(d.version, latest(d)));
   const behind = (d) => d.policy !== (d.expected || data.policyVersion); // 받을 사내 사전이 PC마다 다를 수 있다.
   const state = (d) => waiting(d) ? badge("idle", "설치 전") : isQuiet(d) ? badge("quiet", "확인 필요")
     : outdated(d) ? badge("todo", "업데이트 필요") : behind(d) ? badge("todo", "정책 미반영") : badge("ok", "연결됨");
@@ -645,9 +650,9 @@ function renderExtension() {
       + (quiet ? " 확인 필요로 나온 PC는 확장 프로그램이 꺼졌거나 지워졌을 수 있습니다. 휴가나 퇴사일 수도 있으니 먼저 확인하세요." : "")
       + (old ? ` 업데이트 필요 ${fmt(old)}대는 설치 주소에서 확장을 다시 내려받아 넣으세요.` : "")
       + (late ? ` 정책 미반영 ${fmt(late)}대는 바꾼 정책을 아직 받지 못했습니다. AI 서비스를 열면 5분 안에 받습니다.` : "");
-  const heads = [["계정"], ["마지막 접속"], ["확장 버전"], ["정책"], ["상태"], ...(data.admin ? [["연결"]] : [])];
+  const heads = [["계정"], ["마지막 접속"], ["버전"], ["정책"], ["상태"], ...(data.admin ? [["연결"]] : [])];
   $("devices").replaceChildren(...(data.devices.length ? [table(heads, data.devices.map((d) => [
-    d.name,
+    d.kind === "code" ? `${d.name} (Claude Code)` : d.name,
     waiting(d) ? "아직 없음" : `${d.last} (${d.days ? fmt(d.days) + "일 전" : "오늘"})`,
     d.version || "모름",
     waiting(d) ? "" : !d.policy ? "모름" : behind(d) ? "예전 정책" : "지금 정책",
@@ -662,6 +667,7 @@ function renderExtension() {
   $("new-shared").hidden = !shared;
   $("install").hidden = !data.admin;
   $("report").textContent = data.joinUrl || "";
+  $("code-command").textContent = `garigae link "${data.joinUrl || ""}" --name 이름` + (data.fingerprint ? ` --fingerprint ${data.fingerprint}` : "");
   $("shared-url").textContent = data.reportUrl || "";
   $("report-note").textContent = data.scope === "local"
     ? "지금은 이 PC에서 온 보고만 받습니다. 다른 PC의 보고를 받으려면 서버를 garigae serve --setup으로 다시 실행해 범위를 바꾸세요." : "";

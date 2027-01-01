@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from garigae import backup, cli, server, tls  # noqa: E402
+from garigae import backup, cli, clipboard, company, hook, server, tls  # noqa: E402
 
 REPORT = {
     "account": "kim",
@@ -835,7 +835,7 @@ class Join(Http):
         self.assertEqual(deploy["account"], "김철수")
         # 지금의 회사 정책이 들어 있어, 서버에서 처음 받기 전에도 그대로 가린다.
         self.assertEqual(deploy["policy"], dict(self.app.sent_policy, version=self.app.policy_version))
-        self.assertEqual(sorted(deploy["policy"]), ["actions", "collect", "combos", "files", "limit", "version", "words"])
+        self.assertEqual(sorted(deploy["policy"]), ["actions", "codeReport", "collect", "combos", "files", "limit", "version", "words"])
         self.assertEqual(sorted(deploy), ["account", "policy", "reportUrl"])
         # 내려받을 때마다 다른 키를 내준다. 키 자체는 저장하지 않는다.
         other = json.loads(self.unzip(self.join + "/extension.zip?account=kim").read("garigae-extension/deploy.json"))
@@ -959,7 +959,7 @@ class Devices(Http):
                           self.app.policy_version))
         # 내려받기만 하고 아직 넣지 않았다.
         self.assertEqual(self.devices()["kim"], {"id": mock.ANY, "name": "kim", "last": "", "days": None, "version": "",
-                                                 "policy": "", "shared": False, "expected": self.app.policy_version})
+                                                 "policy": "", "shared": False, "kind": "", "expected": self.app.policy_version})
         current = json.loads(self.request(url + "?v=0.9.0&p=" + "0" * 12)[2])["version"]
         self.assertEqual(current, self.app.policy_version)
         kim = self.devices()["kim"]
@@ -1051,7 +1051,7 @@ class Books(Http):
         self.assertEqual(others["words"], ["공통어", "사내망"])
         self.assertNotEqual(mine["version"], others["version"])
         # 확장은 묶음의 이름도, 누가 받는지도 알지 못한다.
-        self.assertEqual(sorted(mine), ["actions", "collect", "combos", "files", "limit", "version", "words"])
+        self.assertEqual(sorted(mine), ["actions", "codeReport", "collect", "combos", "files", "limit", "version", "words"])
         # 공용 주소에서는 이름을 확장이 알려 준다. kim이라고 해도 주지 않는다.
         self.assertEqual(self.fetch(self.report_url, "?account=kim"), others)
         # 새로 내려받는 설치 파일에도 그 PC가 받을 말만 넣는다.
@@ -1250,7 +1250,8 @@ class Policy(Http):
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         policy = json.loads(body)
         self.assertEqual(policy, {"actions": {label: "mask" for label in server.LABELS}, "files": "warn", "words": [],
-                                  "collect": "detail", "limit": 0, "combos": [], "version": self.app.policy_version})
+                                  "collect": "detail", "limit": 0, "combos": [], "codeReport": False,
+                                  "version": self.app.policy_version})
         self.assertEqual(self.request(self.base + "/policy/wrong")[0], 404)
 
     def test_admin_changes_it(self):
@@ -1647,6 +1648,215 @@ def tool():
     return True
 
 
+class Code(Http):
+    """Claude Code 플러그인을 서버에 연결한 PC."""
+
+    def setUp(self):
+        super().setUp()
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, {"GARIGAE_CONFIG": os.path.join(home.name, "config.json")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.copied = mock.Mock()
+        patcher = mock.patch.object(clipboard, "write", self.copied)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.join = self.base + "/join/" + self.app.settings["join_key"]
+        self.now = time.time()
+
+    def link(self, name="kim-dev", **more):
+        return company.link(self.join, name, now=self.now, **more)
+
+    def policy(self, **change):
+        self.login()
+        self.assertEqual(self.request("/api/policy", json_body=change)[0], 200)
+        # 정책은 5분에 한 번 받는다. 시험에서는 바로 받게 한다.
+        return company.refresh(company.load(), force=True)
+
+    def ask(self, prompt):
+        response = hook.respond(prompt)
+        return response and response["reason"]
+
+    def test_links_with_the_install_address(self):
+        state = self.link()
+        self.assertEqual((state["base"], state["account"], state["link"]), (self.base, "kim-dev", "ok"))
+        self.assertNotIn(state["key"], (self.app.settings["report_key"], self.app.settings["join_key"]))
+        if os.name != "nt":
+            self.assertEqual(company.path().stat().st_mode & 0o777, 0o600)
+        self.login()
+        row = self.devices()["kim-dev"]
+        self.assertEqual((row["name"], row["kind"], row["shared"], row["last"]), ("kim-dev", "code", False, ""))
+        audit = json.loads(self.request("/api/audit")[2])["rows"]
+        self.assertEqual([(r["user"], r["detail"]) for r in audit if r["event"] == "device_add"], [("(Claude Code 연결)", "kim-dev")])
+        # 정책을 받으러 오면 버전과 쓰고 있는 정책의 번호가 보인다.
+        company.refresh(company.load(), force=True)
+        row = self.devices()["kim-dev"]
+        self.assertEqual((row["version"], row["policy"]), (server.__version__, row["expected"]))
+        data = self.data()
+        self.assertEqual(data["codeVersion"], server.__version__)
+        self.assertEqual(self.request("/?")[0], 200)
+
+    def test_rejects_wrong_addresses(self):
+        for address, name in ((self.base + "/join/wrongwrongwrong", "kim"), ("ftp://x/join/abcdefgh", "kim"),
+                              (self.base + "/report/" + self.app.settings["report_key"], "kim"), ("", "kim"), (self.join, " ")):
+            with self.subTest(address):
+                with self.assertRaises(company.LinkError):
+                    company.link(address, name)
+        self.assertIsNone(company.load())
+        with mock.patch.object(company, "_request", side_effect=OSError("꺼짐")):
+            with self.assertRaisesRegex(company.LinkError, "연결하지 못했습니다"):
+                self.link()
+
+    def test_hook_follows_the_company_policy(self):
+        self.link()
+        self.assertIn("<PHONE_1>", self.ask("번호 010-1234-5678"))  # 받은 정책은 모두 가리기
+        self.policy(actions={"PHONE": "block", "EMAIL": "warn", "BRN": "allow"}, words=["프로젝트 가온"], limit=3, combos=["account"])
+        self.copied.reset_mock()
+        # 막기: 가린 글도 주지 않는다. 값은 안내에 나오지 않는다.
+        reason = self.ask("첫 줄\n번호 010-1234-5678 로 연락")
+        self.assertIn('· 전화번호: "막기"로 정해져 있습니다. (2번째 줄)\n지운 뒤에 다시 보내세요.', reason)
+        self.assertNotIn("5678", reason)
+        self.assertNotIn("PHONE_1", reason)
+        self.copied.assert_not_called()
+        # 물어보기와 금칙어는 가려서 다시 보내게 한다. 검사하지 않는 종류는 그대로 둔다.
+        self.assertIn("메일 <EMAIL_1> <WORD_1> 123-45-67891", self.ask("메일 kim@example.com 프로젝트 가온 123-45-67891"))
+        self.copied.assert_called_once()
+        self.assertIn("· 개인정보가 3건 들어 있습니다. 한 번에 3건 이상은 보낼 수 없습니다.\n줄인 뒤에", self.ask("a@x.com b@x.com c@x.com"))
+        self.assertIn("· 이름과 계좌번호가 같은 줄에 있습니다. (1줄)", self.ask("예금주 이름: 김철수 국민은행 123456-04-123456"))
+        self.assertIsNone(self.ask("테스트가 왜 실패하는지 봐 줘"))
+        # 가린 글을 다시 보내면 지나간다.
+        self.assertIsNone(self.ask("메일 <EMAIL_1> <WORD_1>"))
+
+    def test_company_policy_comes_before_local_settings(self):
+        from garigae import config
+        config.save(["EMAIL"], ["내 금칙어"])
+        self.assertIsNone(self.ask("a@x.com"))
+        self.link()
+        reason = self.ask("a@x.com 내 금칙어")  # 이 PC에서 노출하기로 한 종류도 회사 정책대로 가린다. 내 금칙어는 함께 찾는다.
+        self.assertIn("<EMAIL_1> <WORD_1>", reason)
+        # 겹치면 엄하게 다루는 쪽을 남긴다.
+        self.policy(actions={"WORD": "block", "EMAIL": "warn"}, words=["gaon"])
+        self.assertIn('· 금칙어: "막기"로 정해져 있습니다.', self.ask("문의 gaon@corp-mail.co.kr"))
+        company.remove()
+        self.assertIsNone(self.ask("a@x.com"))
+
+    def test_keeps_the_last_policy_when_the_server_is_down(self):
+        self.link()
+        self.policy(actions={"PHONE": "block"})
+        state = company.load()
+        with mock.patch.object(company, "_request", side_effect=OSError("꺼짐")) as request:
+            self.assertIn("보낼 수 없는 내용", self.ask("010-1234-5678"))  # 5분이 지나지 않아 묻지 않는다.
+            request.assert_not_called()
+            state["tried"] = self.now - 400
+            company.save(state)
+            self.assertIn("보낼 수 없는 내용", self.ask("010-1234-5678"))
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(company.load()["link"], "network")
+            self.assertIn("보낼 수 없는 내용", self.ask("010-1234-5678"))  # 받지 못했어도 5분 동안은 다시 묻지 않는다.
+            self.assertEqual(request.call_count, 1)
+            # 오래 받지 못했으면 알려 준다.
+            state = company.load()
+            state["at"] = time.time() - 3 * 86400
+            company.save(state)
+            self.assertIn("(회사 서버에 3일째 연결하지 못했습니다. 마지막으로 받은 정책을 씁니다.)", self.ask("010-1234-5678"))
+        # 관리자가 연결을 끊어도 마지막 정책으로 막는다.
+        self.login()
+        self.assertEqual(self.request("/api/devices", json_body={"op": "revoke", "id": self.devices()["kim-dev"]["id"]})[0], 200)
+        self.assertEqual(company.refresh(company.load(), force=True)["link"], "refused")
+        self.assertIn("보낼 수 없는 내용", self.ask("010-1234-5678"))
+        # 파일이 깨졌으면 연결하지 않은 것으로 보고 이 PC의 설정으로 가린다.
+        company.path().write_text("{")
+        self.assertIn("<PHONE_1>", self.ask("010-1234-5678"))
+
+    def test_reports_only_when_the_admin_turns_it_on(self):
+        self.link()
+        self.ask("번호 010-1234-5678")
+        self.login()
+        self.assertEqual(self.data()["recent"], [])
+        self.assertEqual(company.load()["outbox"], [])
+        # 꺼져 있으면 플러그인이 보내도 남기지 않는다.
+        key = company.load()["key"]
+        body = {"account": "x", "site": "Claude Code", "findings": [{"category": "PHONE", "value": "010-****-5678", "result": "masked"}]}
+        self.assertEqual(self.report(body, self.base + "/report/" + key), 204)
+        self.assertEqual(self.data()["recent"], [])
+
+        self.policy(codeReport=True, actions={"RRN": "block"})
+        self.ask("번호 010-1234-5678, 메일 a@x.com")
+        self.ask("900101-1234567 그리고 b@x.com")
+        rows = [(r["account"], r["site"], r["category"], r["value"], r["result"]) for r in self.data()["recent"]]
+        self.assertEqual(sorted(rows), [("kim-dev", "Claude Code", "EMAIL", "", "masked"), ("kim-dev", "Claude Code", "PHONE", "", "masked"),
+                                        ("kim-dev", "Claude Code", "RRN", "", "blocked")])
+        # 값을 보내도 받지 않고, 사이트 이름도 서버가 정한다.
+        self.assertEqual(self.report(dict(body, site="chatgpt.com"), self.base + "/report/" + key), 204)
+        last = self.data()["recent"][0]
+        self.assertEqual((last["site"], last["value"], last["account"]), ("Claude Code", "", "kim-dev"))
+        sent = company.load()
+        self.assertEqual(sent["outbox"], [])
+        for secret in ("1234-5678", "a@x.com", "900101"):
+            self.assertNotIn(secret, json.dumps(sent))
+        audit = [r["detail"] for r in json.loads(self.request("/api/audit")[2])["rows"] if r["event"] == "policy"]
+        self.assertIn("Claude Code의 탐지 보고: 받음", audit[0])
+
+    def test_queues_reports_while_the_server_is_down(self):
+        self.link()
+        self.policy(codeReport=True)
+        real = company._request
+        with mock.patch.object(company, "_request", side_effect=OSError("꺼짐")) as request:
+            self.ask("a@x.com")  # 연결된 줄 알고 보내 본다.
+            self.assertEqual(request.call_count, 1)
+            self.ask("b@x.com c@x.com")  # 닿지 않는 동안에는 모아 두기만 한다.
+            self.assertEqual(request.call_count, 1)
+        queued = company.load()["outbox"]
+        self.assertEqual([len(item["findings"]) for item in queued], [1, 2])
+        self.assertNotIn("x.com", json.dumps(queued))
+        self.assertEqual(sorted(queued[0]), ["account", "findings", "id", "site", "time"])
+        # 서버가 받았는데 답을 놓쳤다면 같은 번호로 다시 보낸다. 서버는 한 번만 센다.
+        self.assertEqual(real(self.base, "", "POST", "/report/" + company.load()["key"], json.dumps(queued[0]).encode())[0], 204)
+        company.refresh(company.load(), force=True)
+        self.assertEqual(company.load()["outbox"], [])
+        self.login()
+        self.assertEqual(self.data()["totals"]["findings"], 3)
+        # 오래된 것은 버린다.
+        state = company.load()
+        state["outbox"] = [dict(queued[0], time="2020-01-01T00:00:00+00:00"), "깨진 것"]
+        company.flush(state)
+        self.assertEqual(company.load()["outbox"], [])
+        self.assertEqual(self.data()["totals"]["findings"], 3)
+
+    def test_notice_and_command(self):
+        self.login()
+        about = json.loads(self.request("/api/policy")[2])
+        self.assertEqual((about["codeReport"], about["codeDevices"]), (False, 0))
+        self.link()
+        self.assertEqual(json.loads(self.request("/api/policy")[2])["codeDevices"], 1)
+        self.assertEqual(self.request("/api/policy", json_body={"codeReport": "yes"})[0], 400)
+        devices = json.loads(self.request("/api/data?days=1")[2])
+        self.assertEqual(devices["fingerprint"], "")  # HTTPS를 쓰지 않으면 지문이 없다.
+        for page, text in (("/", "code-command"), ("/policy", "code-report"), ("/notice", 'id="code"')):
+            self.assertIn(text, self.request(page)[2].decode("utf-8"))
+
+    def test_command_line(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(cli.main(["link"]), 0)
+            self.assertEqual(cli.main(["link", self.join, "--name", "lee-dev"]), 0)
+            self.assertEqual(cli.main(["link"]), 0)
+            self.assertEqual(cli.main(["link", "--off"]), 0)
+            self.assertEqual(cli.main(["link", "--off"]), 0)
+        text = out.getvalue()
+        self.assertIn("회사 서버에 연결되어 있지 않습니다", text)
+        self.assertIn("연결했습니다. 다음 프롬프트부터 회사 정책을 따릅니다.", text)
+        self.assertIn("이름: lee-dev", text)
+        self.assertIn("서버에 보고하지 않습니다.", text)
+        self.assertNotIn(self.app.settings["join_key"], text)
+        self.assertTrue(text.rstrip().endswith("연결을 끊었습니다. 이 PC의 설정을 다시 씁니다.\n연결되어 있지 않습니다."))
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.assertEqual(cli.main(["link", self.base + "/join/wrongwrongwrong", "--name", "x"]), 2)
+        self.assertIn("받지 않습니다", err.getvalue())
+
+
 @unittest.skipUnless(tool(), "cryptography나 openssl이 필요하다")
 class Https(Http):
     def setUp(self):
@@ -1673,6 +1883,40 @@ class Https(Http):
                                              urllib.request.HTTPSHandler(context=trusting), Stay())
         with mock.patch.object(sys.modules[__name__], "OPENER", opener):
             return super().request(path, data, json_body, cookie)
+
+    def test_claude_code_links_with_the_fingerprint(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, {"GARIGAE_CONFIG": os.path.join(home.name, "config.json")})
+        env.start()
+        self.addCleanup(env.stop)
+        address = self.app.join_url.replace(":8787", ":%d" % self.server.server_address[1])
+        if "127.0.0.1" not in address:
+            address = "http://127.0.0.1:%d/start#%s" % (self.server.server_address[1], self.app.settings["join_key"])
+        shown = tls.prints(self.cert)["sha256"]
+        # 서버가 직접 만든 인증서는 PC가 모른다. 지문을 확인해 주지 않으면 연결하지 않는다.
+        asked = []
+        with self.assertRaisesRegex(company.LinkError, "--fingerprint"):
+            company.link(address, "kim-dev", confirm=lambda seen: asked.append(seen) or False)
+        self.assertEqual(asked, [shown])
+        with self.assertRaisesRegex(company.LinkError, "지문과 다릅니다"):
+            company.link(address, "kim-dev", pin="00" + shown[2:])
+        with self.assertRaisesRegex(company.LinkError, "64자리"):
+            company.link(address, "kim-dev", pin="AB:CD")
+        self.assertIsNone(company.load())
+        # HTTPS를 켠 서버에 http의 /join 주소를 넣으면 알려 준다.
+        with self.assertRaisesRegex(company.LinkError, "HTTPS를 씁니다"):
+            company.link("%s/join/%s" % (self.plain, self.app.settings["join_key"]), "kim-dev")
+        state = company.link(address, "kim-dev", pin=shown)
+        self.assertEqual((state["base"].split(":")[0], len(state["pin"])), ("https", 64))
+        self.assertEqual(company.refresh(state, force=True)["link"], "ok")
+        # 물어봤을 때 같다고 답해도 된다.
+        self.assertEqual(company.link(address, "lee-dev", confirm=lambda seen: seen == shown)["pin"], state["pin"])
+        # 인증서가 바뀌면 정책을 받지 않고 마지막 정책을 쓴다.
+        state["pin"] = "0" * 64
+        self.assertEqual(company.refresh(state, force=True)["link"], "network")
+        self.login()
+        self.assertEqual(json.loads(self.request("/api/data?days=1")[2])["fingerprint"], shown)
 
     def test_works_when_the_certificate_is_trusted(self):
         self.assertEqual(self.report(), 204)

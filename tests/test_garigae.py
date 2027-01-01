@@ -17,6 +17,7 @@ os.environ["GARIGAE_CONFIG"] = os.path.join(tempfile.mkdtemp(), "config.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from garigae import Masker, cli, clipboard, config, find, hook, judge  # noqa: E402
+from garigae.core import why  # noqa: E402
 
 PEM = "-----BEGIN RSA PRIVATE" + " KEY-----\nMIIabc\n-----END RSA PRIVATE" + " KEY-----"
 TOKENS = {
@@ -75,6 +76,25 @@ class Detect(unittest.TestCase):
             with self.subTest(text):
                 text = fill(text)
                 self.assertEqual(judge(text, find(text)), (count, combos))
+
+    def test_overlaps_keep_the_stricter_kind(self):
+        text = "문의 gaon@corp-mail.co.kr"
+        self.assertEqual([f.label for f in find(text, words=["gaon"])], ["EMAIL"])
+        # 금칙어는 막고 이메일은 물어보기로 정했으면, 이메일에 가려 금칙어가 사라지면 안 된다.
+        strict = {"WORD": 0, "EMAIL": 2}
+        found = find(text, words=["gaon"], rank=lambda label: strict.get(label, 1))
+        self.assertEqual([(f.label, text[f.start:f.end]) for f in found], [("WORD", "gaon")])
+        self.assertEqual([f.label for f in find(text, words=["gaon"], rank=lambda label: 1)], ["EMAIL"])
+
+    def test_reasons_match_the_extension(self):
+        text = "이름: 김철수 010-1234-5678\n이름: 이영희 010-2345-6789"
+        found = find(text)
+        self.assertEqual(why(text, found), [])
+        self.assertEqual(why(text, found, 5, ["account"]), [])
+        self.assertEqual(why(text, found, 4, ["contact"]), [
+            "개인정보가 4건 들어 있습니다. 한 번에 4건 이상은 보낼 수 없습니다.",
+            "이름과 연락처(전화번호, 이메일)가 같은 줄에 있습니다. (2줄)",
+        ])
 
     def test_words(self):
         for words, text, expected in self.cases["words"]:

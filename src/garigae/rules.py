@@ -431,6 +431,20 @@ COMBOS = {
     "account": ("ACCOUNT",),
     "id": ("RRN", "PASSPORT", "DRIVER"),
 }
+# 화면에 보여 줄 이름. 확장의 rules.js와 같다.
+NAMES = {
+    "PRIVATE_KEY": "개인키", "JWT": "JWT", "GITHUB_TOKEN": "GitHub 토큰", "AWS_KEY": "AWS 액세스 키 ID",
+    "AWS_SECRET": "AWS 시크릿 액세스 키", "API_KEY": "API 키·인증 토큰", "URL_PASSWORD": "접속 URL의 비밀번호",
+    "PASSWORD": "설정의 비밀번호·비밀값", "EMAIL": "이메일", "RRN": "주민등록번호·외국인등록번호",
+    "PASSPORT": "여권번호", "CARD": "카드번호", "BRN": "사업자등록번호", "ACCOUNT": "계좌번호",
+    "DRIVER": "운전면허번호", "PHONE": "전화번호", "NAME": "이름", "ADDRESS": "주소", "WORD": "금칙어",
+}
+# 조합 정책의 이름. 확장의 COMBO_NAMES와 같다.
+COMBO_NAMES = {
+    "contact": "이름과 연락처(전화번호, 이메일)",
+    "account": "이름과 계좌번호",
+    "id": "이름과 주민등록번호·여권번호·운전면허번호",
+}
 # 건수 정책의 범위. 0이면 쓰지 않는다. 1건에 막으면 "막기"와 다르지 않아 2건부터 받는다.
 MIN_LIMIT, MAX_LIMIT = 2, 1000
 
